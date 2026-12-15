@@ -138,3 +138,23 @@ dialog input,dialog select{display:block;width:100%;margin-top:4px;padding:10px 
 .cloud small{display:block;font-size:13px;color:var(--muted)}
 .cloud .btn{min-height:40px;padding:0 12px;background:var(--bg)}
 .cloud .btn.acc{background:var(--acc)}
+
+/* estadísticas */
+.btn.wide{width:100%;margin:0 0 10px}
+.chart{display:grid;gap:4px;align-items:end;margin:6px 0 14px}
+.col{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-end;min-height:170px}
+.cv{font-size:10px;text-align:center;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden}
+.stack{display:flex;flex-direction:column-reverse;border-radius:4px 4px 0 0;overflow:hidden;min-height:0;background:var(--soft)}
+.stack i{display:block;min-height:0}
+.cl{font-size:10px;text-align:center;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden}
+.hb{display:grid;grid-template-columns:7.5em minmax(0,1fr) auto;gap:8px;align-items:center;margin:6px 0;font-size:14px}
+.hb div{height:12px;background:var(--soft);border-radius:6px;overflow:hidden}
+.hb i{display:block;height:100%;border-radius:6px}
+.hb b{font-variant-numeric:tabular-nums}
+/* personalizar */
+.opt .grow{display:flex;align-items:center;gap:12px;flex:1;min-height:48px}
+.opt input[type=color],.swatch input{width:44px;height:32px;padding:0;border:1px solid var(--line);border-radius:8px;background:none;cursor:pointer}
+.swatch{display:inline-flex}
+.link{color:var(--acc);font-weight:600;font-size:14px;text-decoration:underline;min-height:32px}
+dialog input[type=color]{height:44px;padding:4px}
+.m-paint #map{cursor:crosshair}

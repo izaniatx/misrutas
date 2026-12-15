@@ -17,8 +17,12 @@ const prefs = (() => {
   let p = {};
   try { p = JSON.parse(localStorage.getItem('prefs') || '{}'); } catch (e) {}
   if (p.v !== 2) p = { lastType: p.lastType };
-  return Object.assign({ v: 2, base: 'noche', pal: 'noche', td: true, bld: true, hill: true, ov: [], showAll: true, lastType: 'bici', view: null }, p);
+  return Object.assign({ v: 2, base: 'noche', pal: 'noche', td: true, bld: true, hill: true, ov: [], showAll: true, lastType: 'bici', view: null,
+    showTypes: ['bici', 'correr', 'monte', 'otro'], typeColors: {}, statPer: 'mes', statMet: 'dist' }, p);
 })();
+const TYPE_DEF = {};
+for (const k in TYPES) { TYPE_DEF[k] = TYPES[k].c; if (prefs.typeColors[k]) TYPES[k].c = prefs.typeColors[k]; }
+const rc = r => r.color || TYPES[r.type].c;   // color de una ruta
 function savePrefs() { try { localStorage.setItem('prefs', JSON.stringify(prefs)); } catch (e) {} }
 
 /* ---------- base de datos ---------- */
@@ -45,7 +49,7 @@ const DB = (() => {
     del: id => tx('readwrite', s => s.delete(id))
   };
 })();
-const strip = r => ({ id: r.id, name: r.name, type: r.type, points: r.points, source: r.source, created: r.created });
+const strip = r => ({ id: r.id, name: r.name, type: r.type, color: r.color || null, points: r.points, source: r.source, created: r.created });
 /* dirty: cambio pendiente de subir a la nube */
 const store = async r => { await DB.put({ ...strip(r), dirty: true }); kick(); };
 
@@ -196,6 +200,13 @@ let ready = false;
 const mapReady = new Promise(res => map.on('load', () => {
   ['routes', 'pins', 'draft', 'draftpts', 'hover'].forEach(s => map.addSource(s, { type: 'geojson', data: fc() }));
   const round = { 'line-cap': 'round', 'line-join': 'round' };
+  map.addSource('mybld', { type: 'geojson', data: fc() });
+  map.addSource('mybldtxt', { type: 'geojson', data: fc() });
+  map.addLayer({ id: 'mis-edificios', type: 'fill-extrusion', source: 'mybld',
+    paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': ['get', 'b'], 'fill-extrusion-opacity': 0.97, 'fill-extrusion-vertical-gradient': true } });
+  map.addLayer({ id: 'mis-edificios-txt', type: 'symbol', source: 'mybldtxt',
+    layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-anchor': 'bottom', 'text-offset': [0, -0.6] },
+    paint: { 'text-color': '#ffffff', 'text-halo-color': ['get', 'color'], 'text-halo-width': 2 } });
   map.addLayer({ id: 'routes-hit', type: 'line', source: 'routes', paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 22 } });
   map.addLayer({ id: 'routes-casing', type: 'line', source: 'routes', layout: { ...round, 'line-sort-key': ['get', 'z'] },
     paint: { 'line-color': '#ffffff', 'line-width': ['+', ['get', 'w'], 3], 'line-opacity': ['*', ['get', 'op'], 0.85] } });
@@ -207,7 +218,7 @@ const mapReady = new Promise(res => map.on('load', () => {
   map.addLayer({ id: 'pins', type: 'circle', source: 'pins', paint: { 'circle-radius': 8, 'circle-color': ['get', 'c'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
   map.addLayer({ id: 'hover', type: 'circle', source: 'hover', paint: { 'circle-radius': 7, 'circle-color': '#14213d', 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
   ready = true;
-  applyBase(); applyTD(false);
+  applyBase(); applyTD(false); renderBlds();
   res();
 }));
 const setData = (src, data) => { if (ready) map.getSource(src).setData(data); };
@@ -226,6 +237,7 @@ function applyBase() {
   map.setPaintProperty('relieve', 'hillshade-highlight-color', P.luz);
   const vis = (id, on) => map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   for (const id of VEC_IDS) vis(id, id.startsWith('txt-') ? (vec || k === 'orto') : id === 'edificios' ? vec && prefs.bld : vec);
+  vis('mis-edificios', vec && prefs.bld); vis('mis-edificios-txt', vec && prefs.bld);
   for (const r in RASTERS) vis('r-' + r, r === k);
   for (const o in OVERLAYS) vis('o-' + o, prefs.ov.includes(o));
   vis('relieve', prefs.hill);
@@ -266,9 +278,9 @@ const byId = id => routes.find(r => r.id === id);
 function renderMapRoutes() {
   const feats = [];
   routes.forEach(r => {
-    if (!prefs.showAll && r.id !== curId) return;
+    if (r.id !== curId && (!prefs.showAll || !prefs.showTypes.includes(r.type))) return;
     const sel = r.id === curId;
-    feats.push(lineF(r.points, { id: r.id, color: TYPES[r.type].c, w: sel ? 6 : 4, op: curId && !sel ? 0.35 : 0.95, z: sel ? 1 : 0 }));
+    feats.push(lineF(r.points, { id: r.id, color: rc(r), w: sel ? 6 : 4, op: curId && !sel ? 0.35 : 0.95, z: sel ? 1 : 0 }));
   });
   setData('routes', fc(feats));
   const r = curId && byId(curId);
@@ -303,7 +315,7 @@ function closeSheet() {
   setBarOn();
 }
 function setBarOn() {
-  $('#bRoutes').classList.toggle('on', view === 'list' || view === 'detail');
+  $('#bRoutes').classList.toggle('on', view === 'list' || view === 'detail' || view === 'stats');
   $('#bLayers').classList.toggle('on', view === 'layers');
 }
 
@@ -324,9 +336,10 @@ function renderList() {
       <div><b>${nf(up)}</b><span>m de desnivel +</span></div>
       <div><b>${ys.length}</b><span>salidas</span></div>
     </div>
+    <button class="btn wide" data-act="stats">Ver estadísticas</button>
     <div class="chips">${chips.map(([k, n]) => `<button class="chip${filter === k ? ' on' : ''}" data-filter="${k}">${esc(n)}</button>`).join('')}</div>
     ${rs.length ? `<ul class="list">${rs.map(r => `<li><button data-open="${r.id}">
-        <i style="background:${TYPES[r.type].c}"></i>
+        <i style="background:${rc(r)}"></i>
         <span class="nm">${esc(r.name)}</span>
         <span class="meta">${fmtDate(r.date)} · ${fmtDist(r.st.dist)} · ${nf(r.st.up)} m+</span></button></li>`).join('')}</ul>`
       : `<p class="empty">${routes.length ? 'No hay rutas de este tipo.' : 'Aún no tienes rutas. Graba una, dibújala sobre el mapa o importa un GPX de Strava, Garmin o Wikiloc.'}</p>`}
@@ -338,7 +351,7 @@ function renderList() {
     <p class="note">${nube.user ? 'Tus rutas se guardan en este dispositivo y en tu cuenta.' : 'Tus rutas se guardan solo en este dispositivo. Entra con tu cuenta o haz una copia de seguridad de vez en cuando.'}</p>`, 'list');
 }
 
-function openDetail(id) {
+function openDetail(id, keepView) {
   const r = byId(id); if (!r) return;
   curId = id; renderMapRoutes();
   const st = r.st, run = r.type === 'correr' || r.type === 'monte';
@@ -347,7 +360,9 @@ function openDetail(id) {
     <div class="sh"><button class="back" data-act="list">‹ Rutas</button><button class="x" data-act="close" aria-label="Cerrar">×</button></div>
     <h2 class="rn">${esc(r.name)}</h2>
     <p class="sub"><span>${fmtDate(r.date, true)}</span>
-      <select id="typeSel" aria-label="Tipo">${typeOptions().map(([k, n]) => `<option value="${k}"${k === r.type ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></p>
+      <select id="typeSel" aria-label="Tipo">${typeOptions().map(([k, n]) => `<option value="${k}"${k === r.type ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <label class="swatch" title="Color de esta ruta"><input type="color" id="colSel" value="${rc(r)}" aria-label="Color de la ruta"></label>
+      ${r.color ? '<button class="link" data-act="uncolor">Color por defecto</button>' : ''}</p>
     <div class="stats">
       <div><b>${fmtDist(st.dist)}</b><span>distancia</span></div>
       <div><b>${nf(st.up)} m</b><span>desnivel +</span></div>
@@ -364,9 +379,10 @@ function openDetail(id) {
       <button class="btn" data-act="del">Borrar</button>
     </div>
     <p class="note">“Recalcular altitud” toma las alturas del modelo del terreno; útil si el GPS del móvil midió mal el desnivel.</p>`, 'detail');
-  $('#typeSel').onchange = async e => { r.type = e.target.value; await store(r); prefs.lastType = r.type; savePrefs(); openDetail(r.id); };
+  $('#typeSel').onchange = async e => { r.type = e.target.value; await store(r); prefs.lastType = r.type; savePrefs(); openDetail(r.id, true); };
+  $('#colSel').onchange = async e => { r.color = e.target.value; await store(r); openDetail(r.id, true); };
   setupProfile(r);
-  requestAnimationFrame(() => fitRoute(r));
+  if (!keepView) requestAnimationFrame(() => fitRoute(r));
 }
 
 function openLayers() {
@@ -382,7 +398,14 @@ function openLayers() {
     ${chk('bld', prefs.bld, 'Edificios en 3D', 'Solo en los estilos propios')}
     ${chk('hill', prefs.hill, 'Sombreado del relieve', 'Resalta montes y valles')}
     ${Object.entries(OVERLAYS).map(([k, o]) => `<label class="opt"><input type="checkbox" name="ov" value="${k}"${prefs.ov.includes(k) ? ' checked' : ''}><span>${esc(o.n)}</span></label>`).join('')}
-    ${chk('showAll', prefs.showAll, 'Mostrar todas mis rutas en el mapa')}
+    <h3>Mis rutas en el mapa</h3>
+    ${chk('showAll', prefs.showAll, 'Mostrar mis rutas en el mapa')}
+    ${Object.entries(TYPES).map(([k, t]) => `<div class="opt"><label class="grow"><input type="checkbox" name="st" value="${k}"${prefs.showTypes.includes(k) ? ' checked' : ''}><span>${esc(t.n)}</span></label>
+      <input type="color" name="tc" data-k="${k}" value="${t.c}" aria-label="Color de ${esc(t.n)}"></div>`).join('')}
+    <p class="note">Toca el cuadro de color para cambiar el color de cada disciplina.${Object.keys(prefs.typeColors).length ? ' <button class="link" data-act="resetColors">Volver a los colores originales</button>' : ''}</p>
+    <h3>Edificios pintados</h3>
+    <div class="row"><button class="btn acc" data-act="paint">Pintar un edificio</button>${blds.length ? `<button class="btn" data-act="unpaintAll">Quitar los ${blds.length}</button>` : ''}</div>
+    <p class="note">Toca “Pintar un edificio” y después el edificio en el mapa: puedes elegir su color y ponerle un nombre. Para cambiarlo o quitarlo, vuelve a pintarlo.</p>
     <p class="note">Botón 3D: inclina el mapa y levanta el relieve. Con dos dedos puedes girar e inclinar la vista. Los colores de los estilos se cambian en el archivo estilo.js.</p>`, 'layers');
 }
 
@@ -393,20 +416,40 @@ body.addEventListener('change', e => {
   else if (t.name === 'bld') prefs.bld = t.checked;
   else if (t.name === 'hill') prefs.hill = t.checked;
   else if (t.name === 'showAll') { prefs.showAll = t.checked; savePrefs(); return renderMapRoutes(); }
+  else if (t.name === 'st') { prefs.showTypes = [...body.querySelectorAll('input[name=st]:checked')].map(x => x.value); savePrefs(); return renderMapRoutes(); }
+  else if (t.name === 'tc') {
+    const k = t.dataset.k; TYPES[k].c = t.value;
+    if (t.value === TYPE_DEF[k]) delete prefs.typeColors[k]; else prefs.typeColors[k] = t.value;
+    savePrefs(); renderMapRoutes(); return openLayers();
+  }
   applyBase();
 });
 
 body.addEventListener('click', async e => {
-  const b = e.target.closest('[data-act],[data-open],[data-filter]');
+  const b = e.target.closest('[data-act],[data-open],[data-filter],[data-per],[data-met]');
   if (!b) return;
   if (b.dataset.open) return openDetail(b.dataset.open);
-  if (b.dataset.filter) { filter = b.dataset.filter; return renderList(); }
+  if (b.dataset.filter) { filter = b.dataset.filter; return view === 'stats' ? renderStats() : renderList(); }
+  if (b.dataset.per) { prefs.statPer = b.dataset.per; savePrefs(); return renderStats(); }
+  if (b.dataset.met) { prefs.statMet = b.dataset.met; savePrefs(); return renderStats(); }
   const r = curId && byId(curId);
   switch (b.dataset.act) {
     case 'close': return closeSheet();
     case 'login': return login();
     case 'logout': return logout();
     case 'sync': return sync(true);
+    case 'stats': return renderStats();
+    case 'paint': return startPaint();
+    case 'unpaintAll': {
+      const a = await ask({ title: '¿Quitar todos los edificios pintados?', ok: 'Quitar', danger: true });
+      if (a) { blds = []; saveBlds(); openLayers(); }
+      return;
+    }
+    case 'resetColors': {
+      for (const k in TYPES) TYPES[k].c = TYPE_DEF[k];
+      prefs.typeColors = {}; savePrefs(); renderMapRoutes(); return openLayers();
+    }
+    case 'uncolor': if (r) { r.color = null; await store(r); openDetail(r.id, true); } return;
     case 'list': return renderList();
     case 'import': return $('#file').click();
     case 'restore': return $('#file').click();
@@ -441,6 +484,141 @@ body.addEventListener('click', async e => {
   }
 });
 
+/* ---------- estadísticas ---------- */
+const pad2 = n => String(n).padStart(2, '0');
+const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+function periodStart(t, per) {
+  const d = new Date(t);
+  if (per === 'ano') return new Date(d.getFullYear(), 0, 1);
+  if (per === 'mes') return new Date(d.getFullYear(), d.getMonth(), 1);
+  const m = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  m.setDate(m.getDate() - (m.getDay() + 6) % 7);   // lunes
+  return m;
+}
+const pkey = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+function periodList(per) {
+  const out = [], now = periodStart(Date.now(), per);
+  const n = per === 'ano' ? 5 : 12;
+  for (let i = n - 1; i >= 0; i--) {
+    const d = new Date(now);
+    if (per === 'ano') d.setFullYear(d.getFullYear() - i);
+    else if (per === 'mes') d.setMonth(d.getMonth() - i);
+    else d.setDate(d.getDate() - 7 * i);
+    const label = per === 'ano' ? String(d.getFullYear())
+      : per === 'mes' ? MES[d.getMonth()]
+      : i % 2 === 0 ? `${d.getDate()}/${d.getMonth() + 1}` : '';
+    out.push({ key: pkey(d), label, start: d });
+  }
+  return out;
+}
+const METRICS = {
+  dist: { n: 'Distancia', v: r => r.st.dist / 1000, f: v => `${nf(v, v < 10 ? 1 : 0)} km` },
+  up: { n: 'Desnivel', v: r => r.st.up, f: v => `${nf(v)} m` },
+  time: { n: 'Tiempo', v: r => (r.st.mov || r.st.dur || 0) / 3600, f: v => v < 1 ? `${Math.round(v * 60)} min` : `${nf(v, 1)} h` },
+  n: { n: 'Salidas', v: () => 1, f: v => nf(v) }
+};
+function renderStats() {
+  if (curId) { curId = null; renderMapRoutes(); }
+  const per = prefs.statPer, M = METRICS[prefs.statMet] || METRICS.dist;
+  const types = Object.keys(TYPES).filter(k => filter === 'all' || filter === k);
+  const ps = periodList(per), idx = new Map(ps.map((p, i) => [p.key, i]));
+  const cell = ps.map(() => Object.fromEntries(types.map(k => [k, 0])));
+  const inRange = [];
+  for (const r of routes) {
+    if (!types.includes(r.type)) continue;
+    const i = idx.get(pkey(periodStart(r.date, per)));
+    if (i == null) continue;
+    cell[i][r.type] += M.v(r); inRange.push(r);
+  }
+  const tot = cell.map(c => types.reduce((s, k) => s + c[k], 0));
+  const max = Math.max(...tot, 1e-9);
+  const sum = (f) => inRange.reduce((s, r) => s + f(r), 0);
+  const byType = types.map(k => [k, inRange.filter(r => r.type === k).reduce((s, r) => s + M.v(r), 0)]).filter(x => x[1] > 0);
+  const maxT = Math.max(...byType.map(x => x[1]), 1e-9);
+  const pool = routes.filter(r => types.includes(r.type));
+  const best = (f, ok = () => true) => pool.filter(ok).reduce((b, r) => (b == null || f(r) > f(b) ? r : b), null);
+  const spd = r => r.st.mov ? r.st.dist / r.st.mov : 0;
+  const recs = [
+    ['Ruta más larga', best(r => r.st.dist), r => fmtDist(r.st.dist)],
+    ['Más desnivel', best(r => r.st.up), r => `${nf(r.st.up)} m+`],
+    ['Más tiempo', best(r => r.st.mov || r.st.dur || 0, r => r.st.dur), r => fmtDur(r.st.mov || r.st.dur)],
+    ['Más rápida en bici', best(spd, r => r.type === 'bici' && r.st.dist > 5000 && r.st.mov), r => fmtSpeed(spd(r))],
+    ['Mejor ritmo corriendo', best(spd, r => r.type === 'correr' && r.st.dist > 3000 && r.st.mov), r => fmtPace(spd(r))]
+  ].filter(x => x[1]);
+  const chips = [['all', 'Todas'], ...typeOptions()];
+  const perName = { semana: 'últimas 12 semanas', mes: 'últimos 12 meses', ano: 'últimos 5 años' }[per];
+  openSheet(`
+    <div class="sh"><button class="back" data-act="list">‹ Rutas</button><button class="x" data-act="close" aria-label="Cerrar">×</button></div>
+    <h2 class="rn">Estadísticas</h2>
+    <div class="chips">${[['semana', 'Semanas'], ['mes', 'Meses'], ['ano', 'Años']].map(([k, n]) => `<button class="chip${per === k ? ' on' : ''}" data-per="${k}">${n}</button>`).join('')}</div>
+    <div class="chips">${Object.entries(METRICS).map(([k, m]) => `<button class="chip${prefs.statMet === k ? ' on' : ''}" data-met="${k}">${m.n}</button>`).join('')}</div>
+    <div class="chips">${chips.map(([k, n]) => `<button class="chip${filter === k ? ' on' : ''}" data-filter="${k}">${esc(n)}</button>`).join('')}</div>
+    <div class="sum">
+      <div><b>${nf(sum(r => r.st.dist) / 1000, 0)}</b><span>km</span></div>
+      <div><b>${nf(sum(r => r.st.up))}</b><span>m de desnivel +</span></div>
+      <div><b>${inRange.length}</b><span>salidas</span></div>
+    </div>
+    <p class="note">${M.n} en los ${perName}</p>
+    <div class="chart" style="grid-template-columns:repeat(${ps.length},minmax(0,1fr))">${ps.map((p, i) => `
+      <div class="col" title="${esc(p.label)}: ${esc(M.f(tot[i]))}">
+        <span class="cv">${tot[i] > 0 ? esc(M.f(tot[i]).replace(/ (km|m|h|min)$/, '')) : ''}</span>
+        <div class="stack" style="height:${Math.round(130 * tot[i] / max)}px">${types.filter(k => cell[i][k] > 0).map(k => `<i style="flex:${cell[i][k]};background:${TYPES[k].c}"></i>`).join('')}</div>
+        <span class="cl">${esc(p.label)}</span>
+      </div>`).join('')}
+    </div>
+    ${byType.length ? `<h3>Por disciplina</h3>${byType.map(([k, v]) => `<div class="hb"><span>${esc(TYPES[k].n)}</span><div><i style="width:${Math.max(2, 100 * v / maxT)}%;background:${TYPES[k].c}"></i></div><b>${esc(M.f(v))}</b></div>`).join('')}` : '<p class="empty">No hay salidas en este periodo.</p>'}
+    ${recs.length ? `<h3>Récords</h3><ul class="list">${recs.map(([t, r, f]) => `<li><button data-open="${r.id}"><i style="background:${rc(r)}"></i>
+      <span class="nm">${esc(t)}: ${esc(f(r))}</span><span class="meta">${esc(r.name)} · ${fmtDate(r.date)}</span></button></li>`).join('')}</ul>` : ''}`, 'stats');
+}
+
+/* ---------- edificios pintados ---------- */
+let blds = [];
+try { blds = JSON.parse(localStorage.getItem('edificios') || '[]'); } catch (e) {}
+let painting = false;
+function saveBlds() { try { localStorage.setItem('edificios', JSON.stringify(blds)); } catch (e) {} renderBlds(); }
+function bldCenter(g) {
+  const ring = g.type === 'MultiPolygon' ? g.coordinates[0][0] : g.coordinates[0];
+  let x = 0, y = 0; ring.forEach(c => { x += c[0]; y += c[1]; });
+  return [x / ring.length, y / ring.length];
+}
+function renderBlds() {
+  setData('mybld', fc(blds.map(b => ({ type: 'Feature', properties: { id: b.id, color: b.color, h: b.h, b: b.b }, geometry: b.geom }))));
+  setData('mybldtxt', fc(blds.filter(b => b.name).map(b => ({ type: 'Feature', properties: { name: b.name, color: b.color }, geometry: { type: 'Point', coordinates: bldCenter(b.geom) } }))));
+}
+// agranda el polígono ~0,3 m para que tape al edificio original
+function grow(g) {
+  const [cx, cy] = bldCenter(g), kx = 111320 * Math.cos(cy * Math.PI / 180), ky = 110540, e = 0.3;
+  const mv = c => { const dx = (c[0] - cx) * kx, dy = (c[1] - cy) * ky, d = Math.hypot(dx, dy) || 1; return [c[0] + dx / d * e / kx, c[1] + dy / d * e / ky]; };
+  const poly = p => p.map(ring => ring.map(mv));
+  return g.type === 'MultiPolygon' ? { type: 'MultiPolygon', coordinates: g.coordinates.map(poly) } : { type: 'Polygon', coordinates: poly(g.coordinates) };
+}
+function startPaint() {
+  if (!ESTILOS[prefs.base] || !prefs.bld) return toast('Activa un estilo propio (Noche o Día) con los edificios en 3D', 4000);
+  closeSheet(); painting = true; document.body.classList.add('m-paint');
+  if (map.getZoom() < 15.5) map.easeTo({ zoom: 16 });
+  toast('Toca el edificio que quieras pintar', 4000);
+}
+async function paintAt(e) {
+  painting = false; document.body.classList.remove('m-paint');
+  const mine = map.queryRenderedFeatures(e.point, { layers: ['mis-edificios'] })[0];
+  const old = mine && blds.find(b => b.id === mine.properties.id);
+  const f = old ? null : map.queryRenderedFeatures(e.point, { layers: ['edificios'] })[0];
+  if (!old && !f) return toast('Ahí no hay ningún edificio. Acerca el zoom y vuelve a intentarlo', 4000);
+  const a = await ask({
+    title: old ? 'Edificio pintado' : 'Pintar edificio',
+    fields: [{ id: 'color', label: 'Color', type: 'color', value: old ? old.color : '#ff5a1f' }, { id: 'name', label: 'Nombre (opcional)', value: old ? old.name : '' }],
+    buttons: [{ v: 'ok', t: 'Guardar', cls: 'acc' }, ...(old ? [{ v: 'del', t: 'Quitar color', cls: 'red' }] : []), { v: 'no', t: 'Cancelar' }]
+  });
+  if (!a) return;
+  if (a._a === 'del') { blds = blds.filter(b => b !== old); saveBlds(); return toast('Edificio restaurado'); }
+  if (old) { old.color = a.color; old.name = a.name.trim(); }
+  else {
+    const p = f.properties || {};
+    blds.push({ id: uid(), color: a.color, name: a.name.trim(), h: (p.render_height || 6) + 0.4, b: p.render_min_height || 0, geom: grow(f.geometry) });
+  }
+  saveBlds(); toast('Edificio pintado');
+}
+
 /* ---------- perfil de altitud ---------- */
 function hover(p) { setData('hover', fc(p ? [ptF(p)] : [])); }
 function setupProfile(r) {
@@ -473,7 +651,7 @@ function setupProfile(r) {
     const path = new Path2D(); path.moveTo(X(0), Y(pts[0][2] ?? last));
     for (let i = 0; i < pts.length; i++) { const e = pts[i][2] ?? last; last = e; path.lineTo(X(st.cum[i]), Y(e)); }
     const area = new Path2D(path); area.lineTo(X(st.dist), H - pad.b); area.lineTo(X(0), H - pad.b); area.closePath();
-    const c = TYPES[r.type].c;
+    const c = rc(r);
     g.fillStyle = c + '33'; g.fill(area);
     g.strokeStyle = c; g.lineWidth = 2; g.lineJoin = 'round'; g.stroke(path);
   }
@@ -575,7 +753,7 @@ $('#file').addEventListener('change', async e => {
         if (j.app !== 'misrutas' || !Array.isArray(j.routes)) throw new Error('No es una copia de Mis Rutas');
         for (const o of j.routes) {
           if (byId(o.id) || !Array.isArray(o.points) || o.points.length < 2) continue;
-          const r = hydrate({ id: o.id, name: o.name, type: TYPES[o.type] ? o.type : 'otro', points: o.points, source: o.source, created: o.created || Date.now() });
+          const r = hydrate({ id: o.id, name: o.name, type: TYPES[o.type] ? o.type : 'otro', color: o.color || null, points: o.points, source: o.source, created: o.created || Date.now() });
           await store(r); routes.push(r); added++; last = r;
         }
       } else {
@@ -797,11 +975,12 @@ $('#dSave').onclick = async () => {
 };
 
 /* ---------- barra y mapa ---------- */
-$('#bRoutes').onclick = () => (view === 'list' || view === 'detail') ? closeSheet() : renderList();
+$('#bRoutes').onclick = () => (view === 'list' || view === 'detail' || view === 'stats') ? closeSheet() : renderList();
 $('#bLayers').onclick = () => view === 'layers' ? closeSheet() : openLayers();
 $('#bImport').onclick = () => $('#file').click();
 map.on('click', e => {
   if (draw.on) return queueWp(e.lngLat);
+  if (painting) return paintAt(e);
   if (rec.on) return;
   const f = map.queryRenderedFeatures(e.point, { layers: ['routes-hit'] })[0];
   if (f) return openDetail(f.properties.id);
@@ -888,8 +1067,10 @@ async function sync(manual) {
     for (let i = 0; i < pend.length; i += 10) {
       const ch = pend.slice(i, i + 10);
       const { error } = await nube.sb.from('rutas').upsert(ch.map(r => ({
-        id: r.id, name: r.name, type: r.type, points: r.points, source: r.source || null, created: r.created || Date.now(), deleted: !!r.deleted
+        id: r.id, name: r.name, type: r.type, points: r.points, source: r.source || null, created: r.created || Date.now(), deleted: !!r.deleted,
+        ...(nube.noColor ? {} : { color: r.color || null })
       })));
+      if (error && !nube.noColor && /color/i.test(error.message || '')) { nube.noColor = true; i -= 10; continue; }
       if (error) throw error;
       for (const r of ch) { if (r.deleted) await DB.del(r.id); else await DB.put({ ...strip(r), dirty: false }); }
     }
@@ -897,8 +1078,9 @@ async function sync(manual) {
     const key = 'sync-' + nube.user.id;
     let since = localStorage.getItem(key) || '1970-01-01T00:00:00Z', changed = 0;
     for (;;) {
-      const { data, error } = await nube.sb.from('rutas').select('id,name,type,points,source,created,deleted,updated_at')
+      const { data, error } = await nube.sb.from('rutas').select('id,name,type,points,source,created,deleted,updated_at' + (nube.noColor ? '' : ',color'))
         .gt('updated_at', since).order('updated_at').limit(200);
+      if (error && !nube.noColor && /color/i.test(error.message || '')) { nube.noColor = true; continue; }
       if (error) throw error;
       for (const row of data) {
         since = row.updated_at;
@@ -908,7 +1090,7 @@ async function sync(manual) {
           await DB.del(row.id);
           continue;
         }
-        const r = hydrate({ id: row.id, name: row.name, type: TYPES[row.type] ? row.type : 'otro', points: row.points, source: row.source, created: Number(row.created) });
+        const r = hydrate({ id: row.id, name: row.name, type: TYPES[row.type] ? row.type : 'otro', color: row.color || null, points: row.points, source: row.source, created: Number(row.created) });
         await DB.put({ ...strip(r), dirty: false });
         if (local) Object.assign(local, r); else routes.push(r);
         changed++;
