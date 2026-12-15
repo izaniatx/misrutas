@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Mis Rutas</title>
+<meta name="description" content="Mapa de Errenteria, Donostia, Oiartzun y alrededores para grabar, dibujar e importar tus rutas de bici, correr y monte.">
+<meta name="theme-color" content="#14213d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mis Rutas">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="map"></div>
+
+<button class="fab" id="bLayers" aria-label="Capas del mapa">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3 2 8l10 5 10-5-10-5Z"/><path d="m2 13 10 5 10-5"/><path d="m2 17.5 10 5 10-5" opacity=".5"/></svg>
+</button>
+<button class="fab" id="bLocate" aria-label="Mi ubicación">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+</button>
+
+<nav id="bar">
+  <button id="bRoutes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1.2" fill="currentColor"/><circle cx="3.5" cy="12" r="1.2" fill="currentColor"/><circle cx="3.5" cy="18" r="1.2" fill="currentColor"/></svg>Rutas</button>
+  <button id="bRec"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5" fill="currentColor"/></svg>Grabar</button>
+  <button id="bDraw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/><path d="M6.5 17.5c3-3 1-6 5-8s4.5-2 6-3"/></svg>Dibujar</button>
+  <button id="bImport"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/></svg>Importar</button>
+</nav>
+
+<section id="sheet" aria-live="polite"><div class="grab"></div><div id="sheetBody"></div></section>
+
+<div id="recHud" class="hud">
+  <div class="hstats">
+    <div><b id="rT">0:00</b><span>tiempo</span></div>
+    <div><b id="rD">0,00</b><span>km</span></div>
+    <div><b id="rS">–</b><span id="rSl">km/h media</span></div>
+  </div>
+  <p class="hmsg" id="rMsg">Buscando señal GPS…</p>
+  <div class="hbtns">
+    <button class="btn" id="rPause">Pausa</button>
+    <button class="btn red" id="rStop">Terminar</button>
+  </div>
+</div>
+
+<div id="drawHud" class="hud">
+  <div class="hrow"><b id="dD">0 m</b><span id="dMsg">Toca el mapa para añadir puntos</span></div>
+  <div class="hrow">
+    <label class="tog"><input type="checkbox" id="dSnap" checked> Ajustar a caminos</label>
+    <select id="dProf" aria-label="Tipo de ruta"><option value="bici">Bici</option><option value="pie">A pie</option></select>
+  </div>
+  <div class="hbtns">
+    <button class="btn" id="dUndo">Deshacer</button>
+    <button class="btn" id="dCancel">Cancelar</button>
+    <button class="btn acc" id="dSave">Guardar</button>
+  </div>
+</div>
+
+<dialog id="dlg"></dialog>
+<div id="toast" role="status"></div>
+<input type="file" id="file" multiple hidden>
+
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
