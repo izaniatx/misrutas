@@ -1,12 +1,12 @@
 /* Service worker: app disponible sin conexión + caché de teselas del mapa ya vistas */
-const APP = 'misrutas-app-v2';
+const APP = 'misrutas-app-v3';
 const TILES = 'misrutas-tiles-v1';
 const MAX_TILES = 5000;
 const SHELL = ['./', './index.html', './app.js', './app.css', './manifest.webmanifest',
   './vendor/maplibre-gl.js', './vendor/maplibre-gl.css', './estilo.js', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
@@ -50,7 +50,7 @@ self.addEventListener('fetch', e => {
   if (isTile(u)) { e.respondWith(tile(req)); return; }
   if (u.origin === location.origin) {
     // red primero (para recibir actualizaciones), caché si no hay conexión
-    e.respondWith(fetch(req).then(r => {
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then(r => {
       if (r.ok) { const cp = r.clone(); caches.open(APP).then(c => c.put(req, cp)); }
       return r;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('./index.html'))));
