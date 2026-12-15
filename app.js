@@ -310,7 +310,7 @@ async function addRoute({ name, type, points, source }) {
 /* ---------- panel ---------- */
 const sheet = $('#sheet'), body = $('#sheetBody');
 let view = null;
-function openSheet(html, v) { body.innerHTML = html; sheet.classList.add('open'); sheet.scrollTop = 0; view = v; setBarOn(); }
+function openSheet(html, v) { body.innerHTML = html; sheet.classList.toggle('wide', v === 'stats'); sheet.classList.add('open'); sheet.scrollTop = 0; view = v; setBarOn(); }
 function closeSheet() {
   sheet.classList.remove('open'); view = null;
   if (curId) { curId = null; renderMapRoutes(); hover(null); }
@@ -518,7 +518,7 @@ const METRICS = {
 };
 function renderStats() {
   if (curId) { curId = null; renderMapRoutes(); }
-  const per = prefs.statPer, M = METRICS[prefs.statMet] || METRICS.dist;
+  const per = prefs.statPer, M = METRICS[prefs.statMet] || METRICS.dist, barH = innerWidth >= 900 ? 200 : 130;
   const types = Object.keys(TYPES).filter(k => filter === 'all' || filter === k);
   const ps = periodList(per), idx = new Map(ps.map((p, i) => [p.key, i]));
   const cell = ps.map(() => Object.fromEntries(types.map(k => [k, 0])));
@@ -549,9 +549,11 @@ function renderStats() {
   openSheet(`
     <div class="sh"><button class="back" data-act="list">‹ Rutas</button><button class="x" data-act="close" aria-label="Cerrar">×</button></div>
     <h2 class="rn">Estadísticas</h2>
-    <div class="chips">${[['semana', 'Semanas'], ['mes', 'Meses'], ['ano', 'Años']].map(([k, n]) => `<button class="chip${per === k ? ' on' : ''}" data-per="${k}">${n}</button>`).join('')}</div>
-    <div class="chips">${Object.entries(METRICS).map(([k, m]) => `<button class="chip${prefs.statMet === k ? ' on' : ''}" data-met="${k}">${m.n}</button>`).join('')}</div>
-    <div class="chips">${chips.map(([k, n]) => `<button class="chip${filter === k ? ' on' : ''}" data-filter="${k}">${esc(n)}</button>`).join('')}</div>
+    <div class="ctrls">
+      <div class="chips">${[['semana', 'Semanas'], ['mes', 'Meses'], ['ano', 'Años']].map(([k, n]) => `<button class="chip${per === k ? ' on' : ''}" data-per="${k}">${n}</button>`).join('')}</div>
+      <div class="chips">${Object.entries(METRICS).map(([k, m]) => `<button class="chip${prefs.statMet === k ? ' on' : ''}" data-met="${k}">${m.n}</button>`).join('')}</div>
+      <div class="chips">${chips.map(([k, n]) => `<button class="chip${filter === k ? ' on' : ''}" data-filter="${k}">${esc(n)}</button>`).join('')}</div>
+    </div>
     <div class="sum">
       <div><b>${nf(sum(r => r.st.dist) / 1000, 0)}</b><span>km</span></div>
       <div><b>${nf(sum(r => r.st.up))}</b><span>m de desnivel +</span></div>
@@ -561,13 +563,16 @@ function renderStats() {
     <div class="chart" style="grid-template-columns:repeat(${ps.length},minmax(0,1fr))">${ps.map((p, i) => `
       <div class="col" title="${esc(p.label)}: ${esc(M.f(tot[i]))}">
         <span class="cv">${tot[i] > 0 ? esc(M.f(tot[i]).replace(/ (km|m|h|min)$/, '')) : ''}</span>
-        <div class="stack" style="height:${Math.round(130 * tot[i] / max)}px">${types.filter(k => cell[i][k] > 0).map(k => `<i style="flex:${cell[i][k]};background:${TYPES[k].c}"></i>`).join('')}</div>
+        <div class="stack" style="height:${Math.round(barH * tot[i] / max)}px">${types.filter(k => cell[i][k] > 0).map(k => `<i style="flex:${cell[i][k]};background:${TYPES[k].c}"></i>`).join('')}</div>
         <span class="cl">${esc(p.label)}</span>
       </div>`).join('')}
     </div>
+    <div class="cols"><div>
     ${byType.length ? `<h3>Por disciplina</h3>${byType.map(([k, v]) => `<div class="hb"><span>${esc(TYPES[k].n)}</span><div><i style="width:${Math.max(2, 100 * v / maxT)}%;background:${TYPES[k].c}"></i></div><b>${esc(M.f(v))}</b></div>`).join('')}` : '<p class="empty">No hay salidas en este periodo.</p>'}
+    </div><div>
     ${recs.length ? `<h3>Récords</h3><ul class="list">${recs.map(([t, r, f]) => `<li><button data-open="${r.id}"><i style="background:${rc(r)}"></i>
-      <span class="nm">${esc(t)}: ${esc(f(r))}</span><span class="meta">${esc(r.name)} · ${fmtDate(r.date)}</span></button></li>`).join('')}</ul>` : ''}`, 'stats');
+      <span class="nm">${esc(t)}: ${esc(f(r))}</span><span class="meta">${esc(r.name)} · ${fmtDate(r.date)}</span></button></li>`).join('')}</ul>` : ''}
+    </div></div>`, 'stats');
 }
 
 /* ---------- edificios pintados ---------- */
@@ -667,6 +672,7 @@ function renderShowMenu() {
     ${Object.entries(TYPES).map(([k, t]) => `<button class="chip${mapTypes.has(k) ? ' on' : ''}" data-show="${k}"><i style="background:${t.c}"></i>${esc(t.n)}</button>`).join('')}
     <button class="chip" data-show="none">Ninguna</button>`;
   $('#bShow').classList.toggle('on', mapTypes.size > 0);
+  $('#bShow').dataset.n = mapTypes.size || '';
 }
 $('#bShow').onclick = () => { const m = $('#showMenu'); m.hidden = !m.hidden; if (!m.hidden) renderShowMenu(); };
 $('#showMenu').addEventListener('click', e => {

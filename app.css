@@ -23,9 +23,11 @@ button{border:0;background:none;cursor:pointer;padding:0}
 #bLayers{top:calc(12px + var(--sat))}
 #bLocate{top:calc(66px + var(--sat))}
 #bLocate.on{color:#1f6feb}
-#b3d{top:calc(120px + var(--sat));font-weight:800;font-size:15px;letter-spacing:.02em}
+#bShow{top:calc(120px + var(--sat))}
+#bShow.on{color:var(--acc)}
+#b3d{top:calc(174px + var(--sat));font-weight:800;font-size:15px;letter-spacing:.02em}
 #b3d.on{background:var(--acc);color:#fff}
-.maplibregl-ctrl-top-right{top:calc(170px + var(--sat));right:2px}
+.maplibregl-ctrl-top-right{top:calc(224px + var(--sat));right:2px}
 .maplibregl-ctrl-bottom-right,.maplibregl-ctrl-bottom-left{bottom:calc(var(--barh) + var(--sab))}
 .m-rec .maplibregl-ctrl-bottom-right,.m-draw .maplibregl-ctrl-bottom-right{bottom:0}
 #wx{position:fixed;left:12px;top:calc(12px + var(--sat));z-index:999;background:rgba(20,33,61,.88);color:#fff;font-size:14px;font-weight:600;
@@ -50,7 +52,7 @@ button{border:0;background:none;cursor:pointer;padding:0}
 #sheet.open{transform:none;visibility:visible}
 .grab{width:40px;height:5px;border-radius:3px;background:var(--line);margin:8px auto 4px}
 @media (min-width:900px){
-  #sheet{left:12px;right:auto;top:calc(12px + var(--sat));bottom:auto;width:390px;max-height:calc(100vh - var(--barh) - 36px);border-radius:16px;transform:translateX(-110%)}
+  #sheet{left:12px;right:auto;top:calc(12px + var(--sat));bottom:auto;width:min(500px,40vw);transition:transform .25s ease,width .25s ease;max-height:calc(100vh - var(--barh) - 36px);border-radius:16px;transform:translateX(-110%)}
   .grab{display:none}
   #sheetBody{padding-top:12px}
 }
@@ -158,3 +160,30 @@ dialog input,dialog select{display:block;width:100%;margin-top:4px;padding:10px 
 .link{color:var(--acc);font-weight:600;font-size:14px;text-decoration:underline;min-height:32px}
 dialog input[type=color]{height:44px;padding:4px}
 .m-paint #map{cursor:crosshair}
+
+/* menú de rutas en el mapa */
+#showMenu{position:fixed;right:66px;top:calc(120px + var(--sat));z-index:1004;background:var(--bg);border-radius:14px;padding:10px;
+  box-shadow:0 4px 18px rgba(0,0,0,.3);display:flex;flex-direction:column;gap:6px;min-width:170px}
+#showMenu[hidden]{display:none}
+#showMenu b{font-size:13px;color:var(--muted);padding:0 4px 2px}
+#showMenu .chip{text-align:left;display:flex;align-items:center;gap:8px}
+#showMenu .chip i{width:10px;height:10px;border-radius:50%;flex:none}
+#showMenu .chip.on i{box-shadow:0 0 0 2px var(--bg)}
+.m-rec #showMenu,.m-draw #showMenu{display:none}
+
+/* panel ancho en el ordenador (estadísticas) */
+.ctrls{display:flex;flex-direction:column;gap:2px}
+@media (min-width:900px){
+  #sheet{padding:0 24px 24px}
+  #sheet.wide{width:min(860px,calc(100vw - 110px))}
+  .wide .ctrls{flex-direction:row;flex-wrap:wrap;column-gap:18px;align-items:center}
+  .wide .ctrls .chips{overflow:visible;flex-wrap:wrap}
+  .wide .sum{max-width:620px}
+  .wide .col{min-height:245px}
+  .wide .cv,.wide .cl{font-size:12px}
+  .wide .chart{gap:10px}
+  .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:32px;align-items:start}
+}
+/* insignia del botón de rutas */
+#bShow[data-n]:not([data-n=""])::after{content:attr(data-n);position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;border-radius:9px;
+  background:var(--acc);color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center;padding:0 4px}

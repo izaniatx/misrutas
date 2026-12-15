@@ -14,24 +14,24 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css?v=3">
-<link rel="stylesheet" href="app.css?v=7">
+<link rel="stylesheet" href="app.css?v=9">
 </head>
 <body>
 <div id="map"></div>
 <div id="wx" hidden></div>
 
-<button class="fab" id="bLayers" aria-label="Capas del mapa">
+<button class="fab" id="bLayers" title="Capas y personalización" aria-label="Capas del mapa">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3 2 8l10 5 10-5-10-5Z"/><path d="m2 13 10 5 10-5"/><path d="m2 17.5 10 5 10-5" opacity=".5"/></svg>
 </button>
-<button class="fab" id="bLocate" aria-label="Mi ubicación">
+<button class="fab" id="bLocate" title="Mi ubicación" aria-label="Mi ubicación">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
 </button>
 
-<button class="fab" id="bShow" aria-label="Rutas en el mapa">
+<button class="fab" id="bShow" title="Qué rutas se ven en el mapa" aria-label="Rutas en el mapa">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h6a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h6"/></svg>
 </button>
 <div id="showMenu" hidden></div>
-<button class="fab" id="b3d" aria-label="Vista 3D">3D</button>
+<button class="fab" id="b3d" title="Vista 3D" aria-label="Vista 3D">3D</button>
 
 <nav id="bar">
   <button id="bRoutes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1.2" fill="currentColor"/><circle cx="3.5" cy="12" r="1.2" fill="currentColor"/><circle cx="3.5" cy="18" r="1.2" fill="currentColor"/></svg>Rutas</button>
@@ -76,6 +76,6 @@
 <script src="vendor/supabase.js?v=5"></script>
 <script src="config.js?v=5"></script>
 <script src="estilo.js?v=5"></script>
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>
