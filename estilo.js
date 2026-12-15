@@ -4,6 +4,16 @@
    Puedes añadir un estilo nuevo copiando uno de los de abajo
    con otro nombre: aparecerá solo en el menú de capas.
    ========================================================= */
+/* Zona del mapa: ahora se puede ver el mundo entero (limites: null).
+   Para no dejar salir de la comarca, cambia la línea de limites por:
+     limites: [[-2.20, 43.17], [-1.66, 43.42]],
+   ([oeste, sur] y [este, norte]: de Usurbil/Andoain a Hendaia/Irun)
+   y pon zoomMinimo: 10.5 */
+window.ZONA = {
+  limites: null,
+  zoomMinimo: 0
+};
+
 window.ESTILOS = {
   noche: {
     n: 'Noche 3D', d: 'Oscuro, con edificios en 3D',

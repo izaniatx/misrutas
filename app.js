@@ -185,7 +185,8 @@ const map = new maplibregl.Map({
   container: 'map', style: buildStyle(),
   center: v0 ? [v0[1], v0[0]] : ll(HOME), zoom: v0 ? v0[2] : 13.5,
   pitch: prefs.td ? (v0 && v0[3] != null ? v0[3] : 55) : 0, bearing: prefs.td && v0 && v0[4] != null ? v0[4] : (prefs.td ? -20 : 0),
-  maxPitch: 80, attributionControl: { compact: true }
+  maxPitch: 80, attributionControl: { compact: true },
+  renderWorldCopies: false, maxBounds: ZONA.limites || undefined, minZoom: ZONA.zoomMinimo || 0
 });
 map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: true }), 'top-right');
 map.on('error', e => console.warn('mapa:', e && e.error && e.error.message));
