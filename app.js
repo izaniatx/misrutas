@@ -267,6 +267,7 @@ map.on('moveend', () => {
 /* ---------- rutas en memoria y en el mapa ---------- */
 let routes = [];
 let curId = null;
+const mapTypes = new Set();   // disciplinas visibles en el mapa (al abrir: ninguna)
 
 function hydrate(r) {
   r.st = stats(r.points);
@@ -278,7 +279,7 @@ const byId = id => routes.find(r => r.id === id);
 function renderMapRoutes() {
   const feats = [];
   routes.forEach(r => {
-    if (r.id !== curId && (!prefs.showAll || !prefs.showTypes.includes(r.type))) return;
+    if (r.id !== curId && !mapTypes.has(r.type)) return;
     const sel = r.id === curId;
     feats.push(lineF(r.points, { id: r.id, color: rc(r), w: sel ? 6 : 4, op: curId && !sel ? 0.35 : 0.95, z: sel ? 1 : 0 }));
   });
@@ -299,6 +300,7 @@ function fitRoute(r) {
 }
 
 async function addRoute({ name, type, points, source }) {
+  if (TYPES[type]) mapTypes.add(type);
   const r = hydrate({ id: uid(), name: name || 'Ruta sin nombre', type: TYPES[type] ? type : 'otro', points, source, created: Date.now() });
   await store(r);
   routes.push(r);
@@ -398,11 +400,10 @@ function openLayers() {
     ${chk('bld', prefs.bld, 'Edificios en 3D', 'Solo en los estilos propios')}
     ${chk('hill', prefs.hill, 'Sombreado del relieve', 'Resalta montes y valles')}
     ${Object.entries(OVERLAYS).map(([k, o]) => `<label class="opt"><input type="checkbox" name="ov" value="${k}"${prefs.ov.includes(k) ? ' checked' : ''}><span>${esc(o.n)}</span></label>`).join('')}
-    <h3>Mis rutas en el mapa</h3>
-    ${chk('showAll', prefs.showAll, 'Mostrar mis rutas en el mapa')}
-    ${Object.entries(TYPES).map(([k, t]) => `<div class="opt"><label class="grow"><input type="checkbox" name="st" value="${k}"${prefs.showTypes.includes(k) ? ' checked' : ''}><span>${esc(t.n)}</span></label>
+    <h3>Colores de las disciplinas</h3>
+    ${Object.entries(TYPES).map(([k, t]) => `<div class="opt"><span class="grow">${esc(t.n)}</span>
       <input type="color" name="tc" data-k="${k}" value="${t.c}" aria-label="Color de ${esc(t.n)}"></div>`).join('')}
-    <p class="note">Toca el cuadro de color para cambiar el color de cada disciplina.${Object.keys(prefs.typeColors).length ? ' <button class="link" data-act="resetColors">Volver a los colores originales</button>' : ''}</p>
+    <p class="note">Qué rutas se ven en el mapa se elige con el botón de rutas, el de debajo del de ubicación.${Object.keys(prefs.typeColors).length ? ' <button class="link" data-act="resetColors">Volver a los colores originales</button>' : ''}</p>
     <h3>Edificios pintados</h3>
     <div class="row"><button class="btn acc" data-act="paint">Pintar un edificio</button>${blds.length ? `<button class="btn" data-act="unpaintAll">Quitar los ${blds.length}</button>` : ''}</div>
     <p class="note">Toca “Pintar un edificio” y después el edificio en el mapa: puedes elegir su color y ponerle un nombre. Para cambiarlo o quitarlo, vuelve a pintarlo.</p>
@@ -415,8 +416,6 @@ body.addEventListener('change', e => {
   else if (t.name === 'ov') prefs.ov = [...body.querySelectorAll('input[name=ov]:checked')].map(x => x.value);
   else if (t.name === 'bld') prefs.bld = t.checked;
   else if (t.name === 'hill') prefs.hill = t.checked;
-  else if (t.name === 'showAll') { prefs.showAll = t.checked; savePrefs(); return renderMapRoutes(); }
-  else if (t.name === 'st') { prefs.showTypes = [...body.querySelectorAll('input[name=st]:checked')].map(x => x.value); savePrefs(); return renderMapRoutes(); }
   else if (t.name === 'tc') {
     const k = t.dataset.k; TYPES[k].c = t.value;
     if (t.value === TYPE_DEF[k]) delete prefs.typeColors[k]; else prefs.typeColors[k] = t.value;
@@ -573,13 +572,14 @@ function renderStats() {
 
 /* ---------- edificios pintados ---------- */
 let blds = [];
-try { blds = JSON.parse(localStorage.getItem('edificios') || '[]'); } catch (e) {}
+try { blds = JSON.parse(localStorage.getItem('edificios') || '[]').filter(b => b.geom && b.geom.type === 'Polygon'); } catch (e) {}
 let painting = false;
 function saveBlds() { try { localStorage.setItem('edificios', JSON.stringify(blds)); } catch (e) {} renderBlds(); }
 function bldCenter(g) {
   const ring = g.type === 'MultiPolygon' ? g.coordinates[0][0] : g.coordinates[0];
-  let x = 0, y = 0; ring.forEach(c => { x += c[0]; y += c[1]; });
-  return [x / ring.length, y / ring.length];
+  const pts = ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.slice(1) : ring;
+  let x = 0, y = 0; pts.forEach(c => { x += c[0]; y += c[1]; });
+  return [x / pts.length, y / pts.length];
 }
 function renderBlds() {
   setData('mybld', fc(blds.map(b => ({ type: 'Feature', properties: { id: b.id, color: b.color, h: b.h, b: b.b }, geometry: b.geom }))));
@@ -598,12 +598,52 @@ function startPaint() {
   if (map.getZoom() < 15.5) map.easeTo({ zoom: 16 });
   toast('Toca el edificio que quieras pintar', 4000);
 }
+function inRing(pt, ring) {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+    if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+const polysOf = g => g.type === 'MultiPolygon' ? g.coordinates : g.type === 'Polygon' ? [g.coordinates] : [];
+const inGeom = (pt, g) => polysOf(g).some(p => inRing(pt, p[0]) && !p.slice(1).some(h => inRing(pt, h)));
+const ringCenter = r => { let x = 0, y = 0; r.forEach(c => { x += c[0]; y += c[1]; }); return [x / r.length, y / r.length]; };
+const metres = (a, b) => hav([a[1], a[0]], [b[1], b[0]]);
+// de un elemento que puede traer muchos edificios, se queda SOLO con el que contiene el punto (o el más cercano)
+function pickPoly(geom, pt) {
+  const polys = polysOf(geom);
+  let p = polys.find(q => inRing(pt, q[0]) && !q.slice(1).some(h => inRing(pt, h)));
+  if (!p) {
+    let best = Infinity;
+    for (const q of polys) { const d = metres(pt, ringCenter(q[0])); if (d < best) { best = d; p = q; } }
+    if (best > 40) p = null;
+  }
+  return p ? { type: 'Polygon', coordinates: p } : null;
+}
+function findBuilding(e) {
+  const pt = [e.lngLat.lng, e.lngLat.lat];
+  // 1) por la planta en el suelo: el polígono que contiene el punto tocado
+  for (const f of map.querySourceFeatures('omt', { sourceLayer: 'building' })) {
+    const g = polysOf(f.geometry).find(q => inRing(pt, q[0]) && !q.slice(1).some(h => inRing(pt, h)));
+    if (g) return { props: f.properties || {}, geom: { type: 'Polygon', coordinates: g } };
+  }
+  // 2) lo que se ve en pantalla en 3D (por si tocas la fachada de un edificio alto)
+  const box = [[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]];
+  for (const f of map.queryRenderedFeatures(box, { layers: ['edificios'] })) {
+    const g = pickPoly(f.geometry, pt);
+    if (g) return { props: f.properties || {}, geom: g };
+  }
+  return null;
+}
 async function paintAt(e) {
+  if (map.getZoom() < 15) { map.easeTo({ center: e.lngLat, zoom: 16.5 }); return toast('Acerco el mapa: vuelve a tocar el edificio', 3500); }
   painting = false; document.body.classList.remove('m-paint');
-  const mine = map.queryRenderedFeatures(e.point, { layers: ['mis-edificios'] })[0];
-  const old = mine && blds.find(b => b.id === mine.properties.id);
-  const f = old ? null : map.queryRenderedFeatures(e.point, { layers: ['edificios'] })[0];
-  if (!old && !f) return toast('Ahí no hay ningún edificio. Acerca el zoom y vuelve a intentarlo', 4000);
+  const pt = [e.lngLat.lng, e.lngLat.lat];
+  const mineF = map.queryRenderedFeatures(e.point, { layers: ['mis-edificios'] })[0];
+  const old = (mineF && blds.find(b => b.id === mineF.properties.id)) || blds.find(b => inGeom(pt, b.geom));
+  const found = old ? null : findBuilding(e);
+  if (!old && !found) return toast('Ahí no hay ningún edificio. Acerca el zoom y vuelve a intentarlo', 4000);
   const a = await ask({
     title: old ? 'Edificio pintado' : 'Pintar edificio',
     fields: [{ id: 'color', label: 'Color', type: 'color', value: old ? old.color : '#ff5a1f' }, { id: 'name', label: 'Nombre (opcional)', value: old ? old.name : '' }],
@@ -613,11 +653,35 @@ async function paintAt(e) {
   if (a._a === 'del') { blds = blds.filter(b => b !== old); saveBlds(); return toast('Edificio restaurado'); }
   if (old) { old.color = a.color; old.name = a.name.trim(); }
   else {
-    const p = f.properties || {};
-    blds.push({ id: uid(), color: a.color, name: a.name.trim(), h: (p.render_height || 6) + 0.4, b: p.render_min_height || 0, geom: grow(f.geometry) });
+    const p = found.props;
+    blds.push({ id: uid(), color: a.color, name: a.name.trim(), h: (Number(p.render_height) || 6) + 0.4, b: Number(p.render_min_height) || 0, geom: grow(found.geom) });
   }
   saveBlds(); toast('Edificio pintado');
 }
+
+/* ---------- qué rutas se ven en el mapa ---------- */
+function renderShowMenu() {
+  const all = Object.keys(TYPES).every(k => mapTypes.has(k));
+  $('#showMenu').innerHTML = `<b>Rutas en el mapa</b>
+    <button class="chip${all ? ' on' : ''}" data-show="all">Todas</button>
+    ${Object.entries(TYPES).map(([k, t]) => `<button class="chip${mapTypes.has(k) ? ' on' : ''}" data-show="${k}"><i style="background:${t.c}"></i>${esc(t.n)}</button>`).join('')}
+    <button class="chip" data-show="none">Ninguna</button>`;
+  $('#bShow').classList.toggle('on', mapTypes.size > 0);
+}
+$('#bShow').onclick = () => { const m = $('#showMenu'); m.hidden = !m.hidden; if (!m.hidden) renderShowMenu(); };
+$('#showMenu').addEventListener('click', e => {
+  const b = e.target.closest('[data-show]'); if (!b) return;
+  const k = b.dataset.show;
+  if (k === 'all') { const all = Object.keys(TYPES).every(t => mapTypes.has(t)); mapTypes.clear(); if (!all) Object.keys(TYPES).forEach(t => mapTypes.add(t)); }
+  else if (k === 'none') mapTypes.clear();
+  else if (mapTypes.has(k)) mapTypes.delete(k); else mapTypes.add(k);
+  renderShowMenu(); renderMapRoutes();
+  const shown = routes.filter(r => mapTypes.has(r.type));
+  if (shown.length && k !== 'none') {
+    const bb = new maplibregl.LngLatBounds(); shown.forEach(r => r.points.forEach(p => bb.extend(ll(p))));
+    map.fitBounds(bb, { padding: { top: 80, bottom: 120, left: 30, right: 80 }, maxZoom: 15, bearing: map.getBearing(), pitch: map.getPitch(), duration: 700 });
+  }
+});
 
 /* ---------- perfil de altitud ---------- */
 function hover(p) { setData('hover', fc(p ? [ptF(p)] : [])); }
@@ -981,6 +1045,7 @@ $('#bImport').onclick = () => $('#file').click();
 map.on('click', e => {
   if (draw.on) return queueWp(e.lngLat);
   if (painting) return paintAt(e);
+  if (!$('#showMenu').hidden) { $('#showMenu').hidden = true; return; }
   if (rec.on) return;
   const f = map.queryRenderedFeatures(e.point, { layers: ['routes-hit'] })[0];
   if (f) return openDetail(f.properties.id);
