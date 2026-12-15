@@ -1,9 +1,9 @@
 /* Service worker: app disponible sin conexión + caché de teselas del mapa ya vistas */
-const APP = 'misrutas-app-v3';
+const APP = 'misrutas-app-v4';
 const TILES = 'misrutas-tiles-v1';
 const MAX_TILES = 5000;
 const SHELL = ['./', './index.html', './app.js', './app.css', './manifest.webmanifest',
-  './vendor/maplibre-gl.js', './vendor/maplibre-gl.css', './estilo.js', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
+  './vendor/maplibre-gl.js', './vendor/maplibre-gl.css', './estilo.js', './config.js', './vendor/supabase.js', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));

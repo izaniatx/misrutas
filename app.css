@@ -130,3 +130,11 @@ dialog input,dialog select{display:block;width:100%;margin-top:4px;padding:10px 
 /* marcadores */
 .me{width:18px;height:18px;background:#1f6feb;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 2px rgba(31,111,235,.35),0 1px 4px rgba(0,0,0,.4)}
 .pin{border-radius:50%;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45)}
+
+/* cuenta / nube */
+.cloud{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--soft);border-radius:12px;padding:10px 12px;margin:4px 0 8px}
+.cloud span{flex:1 1 160px}
+.cloud b{display:block;font-size:15px;overflow-wrap:anywhere}
+.cloud small{display:block;font-size:13px;color:var(--muted)}
+.cloud .btn{min-height:40px;padding:0 12px;background:var(--bg)}
+.cloud .btn.acc{background:var(--acc)}

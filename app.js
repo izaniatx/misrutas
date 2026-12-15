@@ -46,7 +46,8 @@ const DB = (() => {
   };
 })();
 const strip = r => ({ id: r.id, name: r.name, type: r.type, points: r.points, source: r.source, created: r.created });
-const store = r => DB.put(strip(r));
+/* dirty: cambio pendiente de subir a la nube */
+const store = async r => { await DB.put({ ...strip(r), dirty: true }); kick(); };
 
 /* ---------- utilidades ---------- */
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -126,7 +127,7 @@ function ask(o) {
     d.innerHTML = `<form method="dialog"><h3>${esc(o.title)}</h3>${o.body ? `<p>${esc(o.body)}</p>` : ''}${
       (o.fields || []).map(f => `<label>${esc(f.label)}${f.options
         ? `<select name="${f.id}">${f.options.map(([v, n]) => `<option value="${esc(v)}"${v === f.value ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>`
-        : `<input name="${f.id}" value="${esc(f.value || '')}" autocomplete="off" enterkeyhint="done">`}</label>`).join('')
+        : `<input name="${f.id}" type="${f.type || 'text'}" value="${esc(f.value || '')}" autocomplete="${f.ac || 'off'}" autocapitalize="off" enterkeyhint="done">`}</label>`).join('')
     }<div class="dbtns">${btns.map(b => `<button class="btn ${b.cls || ''}" value="${b.v}">${esc(b.t)}</button>`).join('')}</div></form>`;
     const form = d.querySelector('form');
     d.returnValue = '';
@@ -317,6 +318,7 @@ function renderList() {
   const chips = [['all', 'Todas'], ...typeOptions()];
   openSheet(`
     <div class="sh"><h2>Mis rutas</h2><button class="x" data-act="close" aria-label="Cerrar">×</button></div>
+    ${cloudBox()}
     <div class="sum">
       <div><b>${nf(km, km < 100 ? 1 : 0)}</b><span>km en ${year}</span></div>
       <div><b>${nf(up)}</b><span>m de desnivel +</span></div>
@@ -333,7 +335,7 @@ function renderList() {
       <button class="btn" data-act="backup">Copia de seguridad</button>
       <button class="btn" data-act="restore">Restaurar copia</button>
     </div>
-    <p class="note">Tus rutas se guardan solo en este dispositivo. Haz una copia de seguridad de vez en cuando.</p>`, 'list');
+    <p class="note">${nube.user ? 'Tus rutas se guardan en este dispositivo y en tu cuenta.' : 'Tus rutas se guardan solo en este dispositivo. Entra con tu cuenta o haz una copia de seguridad de vez en cuando.'}</p>`, 'list');
 }
 
 function openDetail(id) {
@@ -402,6 +404,9 @@ body.addEventListener('click', async e => {
   const r = curId && byId(curId);
   switch (b.dataset.act) {
     case 'close': return closeSheet();
+    case 'login': return login();
+    case 'logout': return logout();
+    case 'sync': return sync(true);
     case 'list': return renderList();
     case 'import': return $('#file').click();
     case 'restore': return $('#file').click();
@@ -428,7 +433,7 @@ body.addEventListener('click', async e => {
       if (!r) return;
       const a = await ask({ title: '¿Borrar esta ruta?', body: `“${r.name}” se borrará de este dispositivo.`, ok: 'Borrar', danger: true });
       if (!a) return;
-      await DB.del(r.id);
+      await DB.put({ ...strip(r), deleted: true, dirty: true }); kick();
       routes = routes.filter(x => x.id !== r.id);
       curId = null; renderMapRoutes(); renderList(); toast('Ruta borrada');
       return;
@@ -806,8 +811,9 @@ map.on('click', e => {
 /* ---------- arranque ---------- */
 (async () => {
   await mapReady;
-  try { routes = (await DB.all()).map(hydrate); }
+  try { routes = (await DB.all()).filter(r => !r.deleted).map(hydrate); }
   catch (e) { toast('No se pudo abrir el almacenamiento del navegador'); }
+  nube.ready = true; if (nube.user) sync(false);
   renderMapRoutes();
   let draft = null;
   try { draft = JSON.parse(localStorage.getItem('rec-draft') || 'null'); } catch (e) {}
@@ -818,6 +824,128 @@ map.on('click', e => {
     else if (a && a._a === 'drop') { try { localStorage.removeItem('rec-draft'); } catch (e) {} }
   }
 })();
+
+/* ---------- nube (Supabase): cuenta y sincronización ---------- */
+const nube = { sb: null, user: null, ready: false, busy: false, again: false, state: '', t: null };
+if (window.NUBE && NUBE.url && NUBE.clave && window.supabase) {
+  try { nube.sb = supabase.createClient(NUBE.url, NUBE.clave, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }); }
+  catch (e) { console.warn('Supabase:', e); }
+}
+function cloudBox() {
+  if (!nube.sb) return '';
+  if (!nube.user) return `<div class="cloud"><span><b>Sin cuenta</b><small>Entra para tener tus rutas en todos tus dispositivos</small></span><button class="btn acc" data-act="login">Entrar</button></div>`;
+  return `<div class="cloud"><span><b>${esc(nube.user.email)}</b><small id="cloudState">${esc(nube.state || 'Sincronizado')}</small></span>
+    <button class="btn" data-act="sync">Sincronizar</button><button class="btn" data-act="logout">Salir</button></div>`;
+}
+function setCloud(t) {
+  nube.state = t;
+  const el = document.getElementById('cloudState'); if (el) el.textContent = t;
+}
+function kick() { if (!nube.user) return; clearTimeout(nube.t); nube.t = setTimeout(() => sync(false), 1500); }
+
+const authMsg = e => {
+  const m = (e && e.message) || '';
+  if (/invalid login/i.test(m)) return 'Email o contraseña incorrectos';
+  if (/not confirmed/i.test(m)) return 'Aún no has confirmado el email: pulsa el enlace del correo que te llegó';
+  if (/already registered|already exists/i.test(m)) return 'Ya existe una cuenta con ese email: pulsa Entrar';
+  if (/password/i.test(m) && /6|short|weak/i.test(m)) return 'La contraseña es demasiado corta (mínimo 6 caracteres)';
+  if (/rate limit/i.test(m)) return 'Demasiados intentos; espera un rato y vuelve a probar';
+  if (/fetch|network/i.test(m)) return 'Sin conexión con el servidor (¿proyecto de Supabase pausado?)';
+  return m || 'Algo ha fallado';
+};
+async function login() {
+  const a = await ask({
+    title: 'Tu cuenta', body: 'Con la misma cuenta verás tus rutas en el móvil y en el PC.',
+    fields: [{ id: 'email', label: 'Email', type: 'email', ac: 'email' }, { id: 'pass', label: 'Contraseña', type: 'password', ac: 'current-password' }],
+    buttons: [{ v: 'in', t: 'Entrar', cls: 'acc' }, { v: 'up', t: 'Crear cuenta' }, { v: 'no', t: 'Cancelar' }]
+  });
+  if (!a) return;
+  const email = (a.email || '').trim(), password = a.pass || '';
+  if (!email || !password) return toast('Escribe email y contraseña');
+  if (a._a === 'up') {
+    const { data, error } = await nube.sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
+    if (error) return toast(authMsg(error), 5000);
+    if (!data.session) return ask({ title: 'Revisa tu correo', body: `Te hemos enviado un enlace a ${email}. Púlsalo para confirmar la cuenta y después vuelve aquí y pulsa Entrar.`, buttons: [{ v: 'ok', t: 'Vale', cls: 'acc' }] });
+  } else {
+    const { error } = await nube.sb.auth.signInWithPassword({ email, password });
+    if (error) return toast(authMsg(error), 5000);
+  }
+}
+async function logout() {
+  const a = await ask({ title: '¿Cerrar sesión?', body: 'Las rutas se quedan en este dispositivo, pero dejarán de sincronizarse.', ok: 'Salir' });
+  if (!a) return;
+  await nube.sb.auth.signOut();
+}
+
+async function sync(manual) {
+  if (!nube.sb || !nube.user) return;
+  if (nube.busy) { nube.again = true; return; }
+  if (!navigator.onLine) { setCloud('Sin conexión: se sincronizará luego'); return; }
+  nube.busy = true; setCloud('Sincronizando…');
+  try {
+    // 1) subir cambios locales
+    const pend = (await DB.all()).filter(r => r.dirty !== false);
+    for (let i = 0; i < pend.length; i += 10) {
+      const ch = pend.slice(i, i + 10);
+      const { error } = await nube.sb.from('rutas').upsert(ch.map(r => ({
+        id: r.id, name: r.name, type: r.type, points: r.points, source: r.source || null, created: r.created || Date.now(), deleted: !!r.deleted
+      })));
+      if (error) throw error;
+      for (const r of ch) { if (r.deleted) await DB.del(r.id); else await DB.put({ ...strip(r), dirty: false }); }
+    }
+    // 2) bajar lo que haya cambiado en otros dispositivos
+    const key = 'sync-' + nube.user.id;
+    let since = localStorage.getItem(key) || '1970-01-01T00:00:00Z', changed = 0;
+    for (;;) {
+      const { data, error } = await nube.sb.from('rutas').select('id,name,type,points,source,created,deleted,updated_at')
+        .gt('updated_at', since).order('updated_at').limit(200);
+      if (error) throw error;
+      for (const row of data) {
+        since = row.updated_at;
+        const local = byId(row.id);
+        if (row.deleted) {
+          if (local) { routes = routes.filter(x => x.id !== row.id); changed++; }
+          await DB.del(row.id);
+          continue;
+        }
+        const r = hydrate({ id: row.id, name: row.name, type: TYPES[row.type] ? row.type : 'otro', points: row.points, source: row.source, created: Number(row.created) });
+        await DB.put({ ...strip(r), dirty: false });
+        if (local) Object.assign(local, r); else routes.push(r);
+        changed++;
+      }
+      if (data.length < 200) break;
+    }
+    try { localStorage.setItem(key, since); } catch (e) {}
+    const t = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    setCloud(`Sincronizado a las ${t}`);
+    if (changed) {
+      renderMapRoutes();
+      if (view === 'list') renderList();
+      else if (view === 'detail' && curId && !byId(curId)) renderList();
+    }
+    if (manual) toast(changed ? `${changed} cambios recibidos` : 'Todo al día');
+  } catch (e) {
+    console.warn('sync', e);
+    setCloud('No se pudo sincronizar');
+    if (manual) toast(authMsg(e), 5000);
+  } finally {
+    nube.busy = false;
+    if (nube.again) { nube.again = false; kick(); }
+  }
+}
+if (nube.sb) {
+  nube.sb.auth.onAuthStateChange((ev, session) => {
+    const was = nube.user && nube.user.id;
+    nube.user = session ? session.user : null;
+    if (nube.user && nube.user.id !== was) {
+      if (ev === 'SIGNED_IN') toast('Sesión iniciada');
+      if (nube.ready) setTimeout(() => sync(false), 0);
+    }
+    if (view === 'list') renderList();
+  });
+  addEventListener('online', () => kick());
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') kick(); });
+}
 
 /* ---------- tiempo (Open-Meteo) ---------- */
 const WX = [[0, 'despejado'], [2, 'poco nuboso'], [3, 'nublado'], [48, 'niebla'], [57, 'llovizna'], [67, 'lluvia'], [77, 'nieve'], [82, 'chubascos'], [99, 'tormenta']];
