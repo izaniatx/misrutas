@@ -1,9 +1,9 @@
 /* Service worker: app disponible sin conexión + caché de teselas del mapa ya vistas */
-const APP = 'misrutas-app-v1';
+const APP = 'misrutas-app-v2';
 const TILES = 'misrutas-tiles-v1';
-const MAX_TILES = 3000;
+const MAX_TILES = 5000;
 const SHELL = ['./', './index.html', './app.js', './app.css', './manifest.webmanifest',
-  './vendor/leaflet.js', './vendor/leaflet.css', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
+  './vendor/maplibre-gl.js', './vendor/maplibre-gl.css', './estilo.js', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -14,7 +14,8 @@ self.addEventListener('activate', e => {
     .then(() => self.clients.claim()));
 });
 
-const isTile = u => u.hostname === 'tile.openstreetmap.org';
+const isTile = u => u.hostname === 'tile.openstreetmap.org' || u.hostname === 'tiles.openfreemap.org' ||
+  (u.hostname === 's3.amazonaws.com' && u.pathname.startsWith('/elevation-tiles-prod/'));
 let puts = 0;
 
 async function tile(req) {
@@ -40,6 +41,12 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const u = new URL(req.url);
+  if (u.hostname === 'tiles.openfreemap.org' && u.pathname === '/planet') {
+    // índice de teselas: cambia cada semana, así que red primero
+    e.respondWith(fetch(req).then(r => { if (r.ok) { const cp = r.clone(); caches.open(TILES).then(c => c.put(req, cp)); } return r; })
+      .catch(() => caches.match(req)));
+    return;
+  }
   if (isTile(u)) { e.respondWith(tile(req)); return; }
   if (u.origin === location.origin) {
     // red primero (para recibir actualizaciones), caché si no hay conexión

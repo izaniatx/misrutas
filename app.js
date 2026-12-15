@@ -16,7 +16,8 @@ const TYPES = {
 const prefs = (() => {
   let p = {};
   try { p = JSON.parse(localStorage.getItem('prefs') || '{}'); } catch (e) {}
-  return Object.assign({ base: 'osm', ov: [], showAll: true, lastType: 'bici', view: null }, p);
+  if (p.v !== 2) p = { lastType: p.lastType };
+  return Object.assign({ v: 2, base: 'noche', pal: 'noche', td: true, bld: true, hill: true, ov: [], showAll: true, lastType: 'bici', view: null }, p);
 })();
 function savePrefs() { try { localStorage.setItem('prefs', JSON.stringify(prefs)); } catch (e) {} }
 
@@ -141,48 +142,117 @@ function ask(o) {
 }
 const typeOptions = () => Object.entries(TYPES).map(([k, v]) => [k, v.n]);
 
-/* ---------- mapa ---------- */
-const map = L.map('map', { zoomControl: false, attributionControl: true, tap: false })
-  .setView(prefs.view ? [prefs.view[0], prefs.view[1]] : HOME, prefs.view ? prefs.view[2] : 13);
-map.attributionControl.setPrefix(false);
-
+/* ---------- mapa (MapLibre: vectorial y 3D) ---------- */
 const OSM = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
-const BASES = {
-  osm: { n: 'Mapa (OpenStreetMap)', d: 'Calles y caminos, el más detallado',
-    l: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, crossOrigin: true, attribution: OSM }) },
-  cyclosm: { n: 'Bici (CyclOSM)', d: 'Carriles bici, pistas y tipo de firme',
-    l: L.tileLayer('https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png', { subdomains: 'abc', maxZoom: 20, attribution: 'CyclOSM | ' + OSM }) },
-  topo: { n: 'Topográfico (OpenTopoMap)', d: 'Curvas de nivel, ideal para monte',
-    l: L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { subdomains: 'abc', maxZoom: 19, maxNativeZoom: 17, attribution: 'OpenTopoMap (CC-BY-SA) | ' + OSM }) },
-  orto: { n: 'Ortofoto (PNOA · IGN)', d: 'Foto aérea de alta resolución',
-    l: L.tileLayer('https://www.ign.es/wmts/pnoa-ma?request=GetTile&service=WMTS&VERSION=1.0.0&Layer=OI.OrthoimageCoverage&Style=default&Format=image/jpeg&TileMatrixSet=GoogleMapsCompatible&TileMatrix={z}&TileRow={y}&TileCol={x}',
-      { maxZoom: 20, attribution: 'PNOA © <a href="https://www.ign.es">IGN</a>' }) }
+const RASTERS = {
+  osm: { n: 'Callejero clásico', d: 'El mapa de OpenStreetMap de siempre', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], max: 19, attr: OSM },
+  cyclosm: { n: 'Bici (CyclOSM)', d: 'Carriles bici, pistas y tipo de firme', tiles: ['a', 'b', 'c'].map(s => `https://${s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png`), max: 20, attr: 'CyclOSM | ' + OSM },
+  topo: { n: 'Topográfico', d: 'Curvas de nivel, ideal para monte', tiles: ['a', 'b', 'c'].map(s => `https://${s}.tile.opentopomap.org/{z}/{x}/{y}.png`), max: 17, attr: 'OpenTopoMap (CC-BY-SA) | ' + OSM },
+  orto: { n: 'Ortofoto (IGN)', d: 'Foto aérea de alta resolución', tiles: ['https://www.ign.es/wmts/pnoa-ma?request=GetTile&service=WMTS&VERSION=1.0.0&Layer=OI.OrthoimageCoverage&Style=default&Format=image/jpeg&TileMatrixSet=GoogleMapsCompatible&TileMatrix={z}&TileRow={y}&TileCol={x}'], max: 20, attr: 'PNOA © IGN' }
 };
 const OVERLAYS = {
-  bike: { n: 'Rutas ciclistas señalizadas', l: L.tileLayer('https://tile.waymarkedtrails.org/cycling/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 18, opacity: .8, attribution: '<a href="https://waymarkedtrails.org">Waymarked Trails</a>' }) },
-  hike: { n: 'Senderos GR / PR', l: L.tileLayer('https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 18, opacity: .8, attribution: '<a href="https://waymarkedtrails.org">Waymarked Trails</a>' }) }
+  bike: { n: 'Rutas ciclistas señalizadas', tiles: ['https://tile.waymarkedtrails.org/cycling/{z}/{x}/{y}.png'] },
+  hike: { n: 'Senderos GR / PR', tiles: ['https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png'] }
 };
-function setBase(k) {
-  if (!BASES[k]) k = 'osm';
-  Object.values(BASES).forEach(b => map.removeLayer(b.l));
-  BASES[k].l.addTo(map).bringToBack();
-  prefs.base = k; savePrefs();
+const TERRAIN = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+const lastVec = () => ESTILOS[prefs.base] ? prefs.base : (ESTILOS[prefs.pal] ? prefs.pal : 'noche');
+const VEC_IDS = capasVector(ESTILOS.noche).map(l => l.id);
+const ll = p => [p[1], p[0]];
+const fc = f => ({ type: 'FeatureCollection', features: f || [] });
+const ptF = (p, props) => ({ type: 'Feature', properties: props || {}, geometry: { type: 'Point', coordinates: ll(p) } });
+const lineF = (pts, props) => ({ type: 'Feature', properties: props || {}, geometry: { type: 'LineString', coordinates: pts.map(ll) } });
+
+function buildStyle() {
+  const P = ESTILOS[lastVec()];
+  const sources = {
+    omt: { type: 'vector', url: 'https://tiles.openfreemap.org/planet', attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/">OpenMapTiles</a> · ' + OSM },
+    dem: { type: 'raster-dem', tiles: [TERRAIN], tileSize: 256, encoding: 'terrarium', maxzoom: 15, attribution: 'Relieve: Terrain Tiles (AWS)' },
+    demh: { type: 'raster-dem', tiles: [TERRAIN], tileSize: 256, encoding: 'terrarium', maxzoom: 15 }
+  };
+  for (const [k, r] of Object.entries(RASTERS)) sources['r-' + k] = { type: 'raster', tiles: r.tiles, tileSize: 256, maxzoom: r.max, attribution: r.attr };
+  for (const [k, o] of Object.entries(OVERLAYS)) sources['o-' + k] = { type: 'raster', tiles: o.tiles, tileSize: 256, maxzoom: 18, attribution: '<a href="https://waymarkedtrails.org">Waymarked Trails</a>' };
+  const layers = capasVector(P);
+  const after = id => layers.findIndex(l => l.id === id) + 1;
+  layers.splice(after('fondo'), 0, ...Object.keys(RASTERS).map(k => ({ id: 'r-' + k, type: 'raster', source: 'r-' + k, layout: { visibility: 'none' } })));
+  layers.splice(after('rio'), 0, { id: 'relieve', type: 'hillshade', source: 'demh', layout: { visibility: 'none' },
+    paint: { 'hillshade-exaggeration': P.sombra, 'hillshade-shadow-color': '#000000', 'hillshade-highlight-color': P.luz } });
+  layers.splice(after('edificios'), 0, ...Object.keys(OVERLAYS).map(k => ({ id: 'o-' + k, type: 'raster', source: 'o-' + k, layout: { visibility: 'none' }, paint: { 'raster-opacity': 0.85 } })));
+  return { version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf', sources, layers };
 }
-function setOverlay(k, on) {
-  const o = OVERLAYS[k]; if (!o) return;
-  if (on) o.l.addTo(map); else map.removeLayer(o.l);
-  prefs.ov = Object.keys(OVERLAYS).filter(x => map.hasLayer(OVERLAYS[x].l)); savePrefs();
+
+const v0 = prefs.view;
+const map = new maplibregl.Map({
+  container: 'map', style: buildStyle(),
+  center: v0 ? [v0[1], v0[0]] : ll(HOME), zoom: v0 ? v0[2] : 13.5,
+  pitch: prefs.td ? (v0 && v0[3] != null ? v0[3] : 55) : 0, bearing: prefs.td && v0 && v0[4] != null ? v0[4] : (prefs.td ? -20 : 0),
+  maxPitch: 80, attributionControl: { compact: true }
+});
+map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: true }), 'top-right');
+map.on('error', e => console.warn('mapa:', e && e.error && e.error.message));
+
+let ready = false;
+const mapReady = new Promise(res => map.on('load', () => {
+  ['routes', 'pins', 'draft', 'draftpts', 'hover'].forEach(s => map.addSource(s, { type: 'geojson', data: fc() }));
+  const round = { 'line-cap': 'round', 'line-join': 'round' };
+  map.addLayer({ id: 'routes-hit', type: 'line', source: 'routes', paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 22 } });
+  map.addLayer({ id: 'routes-casing', type: 'line', source: 'routes', layout: { ...round, 'line-sort-key': ['get', 'z'] },
+    paint: { 'line-color': '#ffffff', 'line-width': ['+', ['get', 'w'], 3], 'line-opacity': ['*', ['get', 'op'], 0.85] } });
+  map.addLayer({ id: 'routes-line', type: 'line', source: 'routes', layout: { ...round, 'line-sort-key': ['get', 'z'] },
+    paint: { 'line-color': ['get', 'color'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'op'] } });
+  map.addLayer({ id: 'draft-casing', type: 'line', source: 'draft', layout: round, paint: { 'line-color': '#fff', 'line-width': 9 } });
+  map.addLayer({ id: 'draft-line', type: 'line', source: 'draft', layout: round, paint: { 'line-color': ['get', 'color'], 'line-width': 6 } });
+  map.addLayer({ id: 'draft-pts', type: 'circle', source: 'draftpts', paint: { 'circle-radius': 6, 'circle-color': '#1f6feb', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+  map.addLayer({ id: 'pins', type: 'circle', source: 'pins', paint: { 'circle-radius': 8, 'circle-color': ['get', 'c'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
+  map.addLayer({ id: 'hover', type: 'circle', source: 'hover', paint: { 'circle-radius': 7, 'circle-color': '#14213d', 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
+  ready = true;
+  applyBase(); applyTD(false);
+  res();
+}));
+const setData = (src, data) => { if (ready) map.getSource(src).setData(data); };
+
+function applyBase() {
+  if (!ready) return;
+  const k = ESTILOS[prefs.base] || RASTERS[prefs.base] ? prefs.base : 'noche';
+  prefs.base = k;
+  const vec = !!ESTILOS[k];
+  if (vec) {
+    prefs.pal = k;
+    for (const l of capasVector(ESTILOS[k])) for (const [p, val] of Object.entries(l.paint || {})) map.setPaintProperty(l.id, p, val);
+  }
+  const P = ESTILOS[lastVec()];
+  map.setPaintProperty('relieve', 'hillshade-exaggeration', P.sombra);
+  map.setPaintProperty('relieve', 'hillshade-highlight-color', P.luz);
+  const vis = (id, on) => map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+  for (const id of VEC_IDS) vis(id, id.startsWith('txt-') ? (vec || k === 'orto') : id === 'edificios' ? vec && prefs.bld : vec);
+  for (const r in RASTERS) vis('r-' + r, r === k);
+  for (const o in OVERLAYS) vis('o-' + o, prefs.ov.includes(o));
+  vis('relieve', prefs.hill);
+  document.body.classList.toggle('dark-map', k === 'noche' || k === 'orto');
+  savePrefs();
 }
-setBase(prefs.base);
-prefs.ov.forEach(k => setOverlay(k, true));
-map.on('moveend', () => { const c = map.getCenter(); prefs.view = [+c.lat.toFixed(5), +c.lng.toFixed(5), map.getZoom()]; savePrefs(); });
+function applyTD(anim) {
+  $('#b3d').classList.toggle('on', prefs.td);
+  if (!ready) return;
+  const d = anim ? 900 : 0;
+  if (prefs.td) {
+    map.setTerrain({ source: 'dem', exaggeration: 1.3 });
+    if (map.getPitch() < 20) map.easeTo({ pitch: 55, bearing: map.getBearing() || -20, duration: d });
+  } else {
+    map.setTerrain(null);
+    map.easeTo({ pitch: 0, bearing: 0, duration: d });
+  }
+  savePrefs();
+}
+$('#b3d').onclick = () => { prefs.td = !prefs.td; applyTD(true); };
+map.on('moveend', () => {
+  const c = map.getCenter();
+  prefs.view = [+c.lat.toFixed(5), +c.lng.toFixed(5), +map.getZoom().toFixed(2), Math.round(map.getPitch()), Math.round(map.getBearing())];
+  savePrefs();
+});
 
 /* ---------- rutas en memoria y en el mapa ---------- */
 let routes = [];
 let curId = null;
-const routeLayer = L.layerGroup().addTo(map);
-const selLayer = L.layerGroup().addTo(map);
-const lines = new Map();
 
 function hydrate(r) {
   r.st = stats(r.points);
@@ -192,34 +262,25 @@ function hydrate(r) {
 const byId = id => routes.find(r => r.id === id);
 
 function renderMapRoutes() {
-  routeLayer.clearLayers(); lines.clear(); selLayer.clearLayers();
+  const feats = [];
   routes.forEach(r => {
     if (!prefs.showAll && r.id !== curId) return;
     const sel = r.id === curId;
-    const pl = L.polyline(r.points.map(p => [p[0], p[1]]), {
-      color: TYPES[r.type].c, weight: sel ? 6 : 4, opacity: curId && !sel ? .35 : .85, bubblingMouseEvents: false
-    });
-    pl.on('click', e => { if (draw.on) return queueWp(e.latlng); if (!rec.on) openDetail(r.id); });
-    pl.addTo(routeLayer); lines.set(r.id, pl);
+    feats.push(lineF(r.points, { id: r.id, color: TYPES[r.type].c, w: sel ? 6 : 4, op: curId && !sel ? 0.35 : 0.95, z: sel ? 1 : 0 }));
   });
+  setData('routes', fc(feats));
   const r = curId && byId(curId);
-  if (r) {
-    lines.get(r.id).bringToFront();
-    const pin = (p, c) => L.marker([p[0], p[1]], { interactive: false, icon: L.divIcon({ className: 'pin', iconSize: [16, 16], html: '' }) })
-      .addTo(selLayer).getElement().style.background = c;
-    pin(r.points[0], '#2a9d4b');
-    pin(r.points[r.points.length - 1], '#d7263d');
-  }
+  setData('pins', fc(r ? [ptF(r.points[0], { c: '#2a9d4b' }), ptF(r.points[r.points.length - 1], { c: '#d7263d' })] : []));
 }
 
 function fitRoute(r) {
-  const b = L.latLngBounds(r.points.map(p => [p[0], p[1]]));
+  const b = new maplibregl.LngLatBounds();
+  r.points.forEach(p => b.extend(ll(p)));
   const sh = $('#sheet'), bar = $('#bar').offsetHeight;
   const wide = innerWidth >= 900;
   map.fitBounds(b, {
-    paddingTopLeft: [wide ? sh.offsetWidth + 32 : 24, 70],
-    paddingBottomRight: [wide ? 70 : 24, wide ? bar + 30 : sh.offsetHeight + bar + 24],
-    maxZoom: 17
+    padding: { top: 80, left: wide ? sh.offsetWidth + 40 : 30, right: 70, bottom: wide ? bar + 40 : sh.offsetHeight + bar + 30 },
+    maxZoom: 16, bearing: map.getBearing(), pitch: map.getPitch(), duration: 800
   });
 }
 
@@ -306,21 +367,30 @@ function openDetail(id) {
 }
 
 function openLayers() {
+  const opt = (k, o) => `<label class="opt"><input type="radio" name="base" value="${k}"${prefs.base === k ? ' checked' : ''}><span>${esc(o.n)}<small>${esc(o.d)}</small></span></label>`;
+  const chk = (name, on, t, d) => `<label class="opt"><input type="checkbox" name="${name}"${on ? ' checked' : ''}><span>${esc(t)}${d ? `<small>${esc(d)}</small>` : ''}</span></label>`;
   openSheet(`
     <div class="sh"><h2>Capas</h2><button class="x" data-act="close" aria-label="Cerrar">×</button></div>
-    <h3>Mapa base</h3>
-    ${Object.entries(BASES).map(([k, b]) => `<label class="opt"><input type="radio" name="base" value="${k}"${prefs.base === k ? ' checked' : ''}><span>${esc(b.n)}<small>${esc(b.d)}</small></span></label>`).join('')}
-    <h3>Superposiciones</h3>
+    <h3>Estilos propios (vectoriales)</h3>
+    ${Object.entries(ESTILOS).map(([k, o]) => opt(k, o)).join('')}
+    <h3>Otros mapas</h3>
+    ${Object.entries(RASTERS).map(([k, o]) => opt(k, o)).join('')}
+    <h3>Encima del mapa</h3>
+    ${chk('bld', prefs.bld, 'Edificios en 3D', 'Solo en los estilos propios')}
+    ${chk('hill', prefs.hill, 'Sombreado del relieve', 'Resalta montes y valles')}
     ${Object.entries(OVERLAYS).map(([k, o]) => `<label class="opt"><input type="checkbox" name="ov" value="${k}"${prefs.ov.includes(k) ? ' checked' : ''}><span>${esc(o.n)}</span></label>`).join('')}
-    <label class="opt"><input type="checkbox" name="showAll"${prefs.showAll ? ' checked' : ''}><span>Mostrar todas mis rutas en el mapa</span></label>
-    <p class="note">Las zonas del mapa OpenStreetMap que ya has visto quedan guardadas y se pueden ver sin cobertura.</p>`, 'layers');
+    ${chk('showAll', prefs.showAll, 'Mostrar todas mis rutas en el mapa')}
+    <p class="note">Botón 3D: inclina el mapa y levanta el relieve. Con dos dedos puedes girar e inclinar la vista. Los colores de los estilos se cambian en el archivo estilo.js.</p>`, 'layers');
 }
 
 body.addEventListener('change', e => {
   const t = e.target;
-  if (t.name === 'base') setBase(t.value);
-  else if (t.name === 'ov') setOverlay(t.value, t.checked);
-  else if (t.name === 'showAll') { prefs.showAll = t.checked; savePrefs(); renderMapRoutes(); }
+  if (t.name === 'base') prefs.base = t.value;
+  else if (t.name === 'ov') prefs.ov = [...body.querySelectorAll('input[name=ov]:checked')].map(x => x.value);
+  else if (t.name === 'bld') prefs.bld = t.checked;
+  else if (t.name === 'hill') prefs.hill = t.checked;
+  else if (t.name === 'showAll') { prefs.showAll = t.checked; savePrefs(); return renderMapRoutes(); }
+  applyBase();
 });
 
 body.addEventListener('click', async e => {
@@ -366,12 +436,7 @@ body.addEventListener('click', async e => {
 });
 
 /* ---------- perfil de altitud ---------- */
-let hoverMk = null;
-function hover(p) {
-  if (!p) { if (hoverMk) { map.removeLayer(hoverMk); hoverMk = null; } return; }
-  if (!hoverMk) hoverMk = L.circleMarker([p[0], p[1]], { radius: 7, color: '#fff', weight: 3, fillColor: '#14213d', fillOpacity: 1, interactive: false }).addTo(map);
-  else hoverMk.setLatLng([p[0], p[1]]);
-}
+function hover(p) { setData('hover', fc(p ? [ptF(p)] : [])); }
 function setupProfile(r) {
   const cv = $('#prof'), box = cv.parentElement, cur = $('#pCur'), tip = $('#pTip');
   const pts = r.points, st = r.st;
@@ -523,24 +588,24 @@ $('#file').addEventListener('change', async e => {
 });
 
 /* ---------- ubicación ---------- */
-let me = null, meAcc = null, follow = false, watchId = null, firstFix = false;
+let me = null, follow = false, watchId = null, firstFix = false;
 const geoErr = err => err.code === 1
   ? 'Permiso de ubicación denegado. En el iPhone: Ajustes › Privacidad › Localización › Sitios web de Safari › Al usar la app.'
   : 'No se pudo obtener la ubicación. Prueba al aire libre.';
 function showMe(p) {
-  const ll = [p.coords.latitude, p.coords.longitude];
+  const pos = [p.coords.longitude, p.coords.latitude];
   if (!me) {
-    me = L.marker(ll, { icon: L.divIcon({ className: 'me', iconSize: [18, 18] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
-    meAcc = L.circle(ll, { radius: p.coords.accuracy, interactive: false, stroke: false, fillColor: '#1f6feb', fillOpacity: .12 }).addTo(map);
-  } else { me.setLatLng(ll); meAcc.setLatLng(ll).setRadius(p.coords.accuracy); }
-  if (follow) map.panTo(ll);
+    const el = document.createElement('div'); el.className = 'me';
+    me = new maplibregl.Marker({ element: el }).setLngLat(pos).addTo(map);
+  } else me.setLngLat(pos);
+  if (follow) map.easeTo({ center: pos, duration: 600 });
 }
 function ensureWatch() {
   if (watchId != null) return true;
   if (!navigator.geolocation) { toast('Este dispositivo no permite usar la ubicación'); return false; }
   watchId = navigator.geolocation.watchPosition(p => {
     showMe(p);
-    if (!firstFix) { firstFix = true; if (follow) map.setView([p.coords.latitude, p.coords.longitude], Math.max(map.getZoom(), 16)); }
+    if (!firstFix) { firstFix = true; if (follow) map.easeTo({ center: [p.coords.longitude, p.coords.latitude], zoom: Math.max(map.getZoom(), 16) }); }
     if (rec.on) onRecPos(p);
   }, err => {
     if (err.code === 3) return; // tiempo de espera: el GPS sigue intentándolo
@@ -553,13 +618,13 @@ function setFollow(v) { follow = v; $('#bLocate').classList.toggle('on', v); }
 $('#bLocate').onclick = () => {
   if (!ensureWatch()) return;
   setFollow(true);
-  if (me) map.setView(me.getLatLng(), Math.max(map.getZoom(), 16));
+  if (me) map.easeTo({ center: me.getLngLat(), zoom: Math.max(map.getZoom(), 16) });
   else toast('Buscando tu ubicación…');
 };
 map.on('dragstart', () => setFollow(false));
 
 /* ---------- grabar ---------- */
-const rec = { on: false, paused: false, type: 'bici', pts: [], acc: 0, t0: 0, dist: 0, line: null, lock: null, timer: null, tick: 0 };
+const rec = { on: false, paused: false, type: 'bici', pts: [], acc: 0, t0: 0, dist: 0, lock: null, timer: null, tick: 0 };
 const mode = m => { document.body.classList.toggle('m-rec', m === 'rec'); document.body.classList.toggle('m-draw', m === 'draw'); };
 async function wake() { try { if (navigator.wakeLock && rec.on) rec.lock = await navigator.wakeLock.request('screen'); } catch (e) {} }
 document.addEventListener('visibilitychange', () => {
@@ -573,12 +638,12 @@ function startRec(type, pts = [], acc = 0) {
   closeSheet();
   Object.assign(rec, { on: true, paused: false, type, pts, acc, t0: Date.now(), tick: 0 });
   rec.dist = stats(pts).dist;
-  rec.line = L.polyline(pts.map(p => [p[0], p[1]]), { color: TYPES[type].c, weight: 6, interactive: false }).addTo(map);
+  setData('draft', fc([lineF(pts, { color: TYPES[type].c })])); setData('draftpts', fc());
   $('#rSl').textContent = type === 'correr' || type === 'monte' ? 'ritmo medio' : 'km/h media';
   $('#rPause').textContent = 'Pausa';
   $('#rMsg').textContent = me ? 'Grabando' : 'Buscando señal GPS…';
   mode('rec'); setFollow(true); wake();
-  if (me) map.setView(me.getLatLng(), Math.max(map.getZoom(), 16));
+  if (me) map.easeTo({ center: me.getLngLat(), zoom: Math.max(map.getZoom(), 16) });
   clearInterval(rec.timer); rec.timer = setInterval(updRec, 1000); updRec(); saveDraft();
 }
 function onRecPos(p) {
@@ -590,7 +655,7 @@ function onRecPos(p) {
   const last = rec.pts[rec.pts.length - 1];
   if (last) { const d = hav(last, pt); if (d < 4) return; rec.dist += d; }
   rec.pts.push(pt);
-  rec.line.addLatLng([pt[0], pt[1]]);
+  setData('draft', fc([lineF(rec.pts, { color: TYPES[rec.type].c })]));
 }
 function updRec() {
   const t = elapsed(), mps = t > 0 ? rec.dist / t : 0, run = rec.type === 'correr' || rec.type === 'monte';
@@ -605,7 +670,7 @@ function saveDraft() {
 }
 function endRec() {
   clearInterval(rec.timer); rec.on = false;
-  if (rec.line) map.removeLayer(rec.line);
+  setData('draft', fc());
   try { rec.lock && rec.lock.release(); } catch (e) {} rec.lock = null;
   try { localStorage.removeItem('rec-draft'); } catch (e) {}
   mode(null); setFollow(false);
@@ -647,11 +712,12 @@ $('#bRec').onclick = async () => {
 };
 
 /* ---------- dibujar ---------- */
-const draw = { on: false, wps: [], segs: [], mks: [], line: null, q: Promise.resolve(), busy: 0 };
+const draw = { on: false, wps: [], segs: [], q: Promise.resolve(), busy: 0 };
 function drawPts() { const out = []; draw.segs.forEach((s, i) => out.push(...(i ? s.slice(1) : s))); return out; }
 function updDraw(msg) {
   const pts = drawPts();
-  draw.line.setLatLngs(pts.map(p => [p[0], p[1]]));
+  setData('draft', fc(pts.length > 1 ? [lineF(pts, { color: '#1f6feb' })] : []));
+  setData('draftpts', fc(draw.wps.map(w => ptF(w))));
   $('#dD').textContent = fmtDist(stats(pts).dist);
   $('#dMsg').textContent = msg || (draw.busy ? 'Calculando…' : draw.wps.length ? `${draw.wps.length} puntos` : 'Toca el mapa para añadir puntos');
 }
@@ -674,7 +740,6 @@ async function addWp(ll) {
   const p = [+ll.lat.toFixed(6), +ll.lng.toFixed(6), null, null];
   const prev = draw.wps[draw.wps.length - 1];
   draw.wps.push(p);
-  draw.mks.push(L.circleMarker(ll, { radius: 6, color: '#fff', weight: 2, fillColor: '#1f6feb', fillOpacity: 1, interactive: false }).addTo(map));
   if (prev) {
     let seg = [prev.slice(), p.slice()];
     if ($('#dSnap').checked) {
@@ -690,22 +755,19 @@ async function addWp(ll) {
 function startDraw() {
   if (rec.on) return;
   closeSheet();
-  Object.assign(draw, { on: true, wps: [], segs: [], mks: [], q: Promise.resolve(), busy: 0 });
+  Object.assign(draw, { on: true, wps: [], segs: [], q: Promise.resolve(), busy: 0 });
   $('#dProf').value = prefs.lastType === 'bici' ? 'bici' : 'pie';
-  draw.line = L.polyline([], { color: '#1f6feb', weight: 5, interactive: false }).addTo(map);
   mode('draw'); updDraw();
 }
 function endDraw() {
   draw.on = false;
-  if (draw.line) map.removeLayer(draw.line);
-  draw.mks.forEach(m => map.removeLayer(m));
+  setData('draft', fc()); setData('draftpts', fc());
   mode(null);
 }
 $('#bDraw').onclick = () => { if (!rec.on) startDraw(); };
 $('#dUndo').onclick = () => {
   if (draw.busy || !draw.wps.length) return;
   draw.wps.pop();
-  const m = draw.mks.pop(); if (m) map.removeLayer(m);
   if (draw.segs.length > Math.max(0, draw.wps.length - 1)) draw.segs.pop();
   updDraw();
 };
@@ -733,12 +795,16 @@ $('#bRoutes').onclick = () => (view === 'list' || view === 'detail') ? closeShee
 $('#bLayers').onclick = () => view === 'layers' ? closeSheet() : openLayers();
 $('#bImport').onclick = () => $('#file').click();
 map.on('click', e => {
-  if (draw.on) return queueWp(e.latlng);
+  if (draw.on) return queueWp(e.lngLat);
+  if (rec.on) return;
+  const f = map.queryRenderedFeatures(e.point, { layers: ['routes-hit'] })[0];
+  if (f) return openDetail(f.properties.id);
   if (view) closeSheet();
 });
 
 /* ---------- arranque ---------- */
 (async () => {
+  await mapReady;
   try { routes = (await DB.all()).map(hydrate); }
   catch (e) { toast('No se pudo abrir el almacenamiento del navegador'); }
   renderMapRoutes();
@@ -751,6 +817,21 @@ map.on('click', e => {
     else if (a && a._a === 'drop') { try { localStorage.removeItem('rec-draft'); } catch (e) {} }
   }
 })();
+
+/* ---------- tiempo (Open-Meteo) ---------- */
+const WX = [[0, 'despejado'], [2, 'poco nuboso'], [3, 'nublado'], [48, 'niebla'], [57, 'llovizna'], [67, 'lluvia'], [77, 'nieve'], [82, 'chubascos'], [99, 'tormenta']];
+async function weather() {
+  try {
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${HOME[0]}&longitude=${HOME[1]}&current=temperature_2m,weather_code,wind_speed_10m&timezone=Europe%2FMadrid`);
+    if (!r.ok) return;
+    const c = (await r.json()).current;
+    const txt = (WX.find(([n]) => c.weather_code <= n) || [0, ''])[1];
+    const el = $('#wx');
+    el.innerHTML = `${Math.round(c.temperature_2m)} °C <small>· ${esc(txt)} · viento ${Math.round(c.wind_speed_10m)} km/h</small>`;
+    el.hidden = false;
+  } catch (e) {}
+}
+weather(); setInterval(weather, 30 * 60 * 1000);
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
